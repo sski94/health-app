@@ -31,3 +31,14 @@ go into the app's `index.html`.
 
 `health_uh_daily`, `health_uh_night`, `health_activities`, `health_activity_streams`.
 All have RLS on with one policy: authenticated users have full access.
+
+## Command page
+
+`public/command.js` is the home page: readiness against your own 30-day normal, today's suggestion from the
+training plan, signals, patterns found in your own history, training balance, and four orbitable 3D views
+(three.js from jsDelivr). It reads the same data as the other pages and also Lift's `lift_records`.
+
+The AI briefing comes from the Supabase Edge Function `health-briefing` (source in
+`supabase/functions/health-briefing`). It needs one secret in Supabase > Edge Functions > Secrets:
+`ANTHROPIC_API_KEY`. One briefing is stored per day in `health_briefings`; the page reuses it unless
+you press Regenerate or a newer night has arrived.

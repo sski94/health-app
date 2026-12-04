@@ -12,6 +12,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Health">
 <title>Health</title>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js"}}</script>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500;600&display=swap">
 <style>
 :root {
@@ -225,6 +226,96 @@ svg.hm text.ev { fill: var(--ink-soft); paint-order: stroke; stroke: var(--surfa
   .chartcard { margin-bottom: 0; }
   .cols > .card, .cols > div > .card { margin-bottom: 10px; }
 }
+
+/* ================= Command (HUD) ================= */
+body.hudmode { background: #02070a; color-scheme: dark; }
+body.hudmode #tabs { background: rgba(2,10,14,.88); border-color: rgba(79,227,255,.18); }
+body.hudmode #tabs button { color: #3f6f7c; }
+body.hudmode #tabs button.on { color: #4fe3ff; background: rgba(79,227,255,.08); }
+body.hudmode #brand { color: #4fe3ff; }
+#p-command { --c: #4fe3ff; --cd: rgba(79,227,255,.22); --ink: #d8f6ff; --soft: #7fb2c0; --dim: #3f6f7c;
+  color: var(--ink); font-family: var(--font-num); max-width: 1500px; position: relative; }
+#p-command::before { content: ''; position: fixed; inset: 0; pointer-events: none; z-index: 0;
+  background: radial-gradient(ellipse at 50% -10%, rgba(79,227,255,.14), transparent 60%), repeating-linear-gradient(0deg, rgba(79,227,255,.025) 0 1px, transparent 1px 3px); }
+#p-command > * { position: relative; z-index: 1; }
+.hud-top { display: flex; justify-content: space-between; align-items: flex-end; gap: 10px; margin: 2px 2px 12px; }
+.hud-brand { font: 600 22px var(--font-num); letter-spacing: .32em; color: var(--c); text-shadow: 0 0 14px rgba(79,227,255,.6); }
+.hud-status { font-size: 10.5px; letter-spacing: .08em; text-transform: uppercase; color: var(--soft); margin-top: 4px; display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+.pulse { width: 8px; height: 8px; border-radius: 50%; background: #3df5a6; box-shadow: 0 0 10px currentColor; color: #3df5a6; animation: hudp 1.8s ease-in-out infinite; display: inline-block; }
+.pulse.steady { background: #ffb547; color: #ffb547; } .pulse.recover { background: #ff4d6a; color: #ff4d6a; }
+@keyframes hudp { 50% { opacity: .35; } }
+.hud-clock { text-align: right; font-size: 10px; letter-spacing: .12em; color: var(--soft); }
+.hud-clock b { display: block; font-size: 22px; color: var(--ink); font-weight: 500; letter-spacing: .04em; }
+.hud-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding-bottom: 12px; align-items: start; }
+.hud-card { position: relative; background: linear-gradient(180deg, rgba(10,32,42,.72), rgba(4,14,19,.82)); border: 1px solid var(--cd); border-radius: 4px; padding: 12px 12px 10px;
+  box-shadow: inset 0 0 30px rgba(79,227,255,.05), 0 0 0 1px rgba(0,0,0,.4); min-width: 0;
+  clip-path: polygon(0 0, calc(100% - 14px) 0, 100% 14px, 100% 100%, 14px 100%, 0 calc(100% - 14px)); }
+.hud-card::before, .hud-card::after { content: ''; position: absolute; width: 12px; height: 12px; border: 2px solid var(--c); opacity: .8; pointer-events: none; }
+.hud-card::before { top: -1px; left: -1px; border-right: 0; border-bottom: 0; }
+.hud-card::after { bottom: -1px; right: -1px; border-left: 0; border-top: 0; }
+.hud-ttl { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 10.5px; letter-spacing: .2em; text-transform: uppercase; color: var(--c); margin-bottom: 8px; }
+.hud-ttl > span::before { content: '\25B8  '; opacity: .7; }
+.hud-btn { border: 1px solid var(--cd); color: var(--c); padding: 4px 9px; font: 500 10px var(--font-num); letter-spacing: .12em; text-transform: uppercase; border-radius: 2px; background: rgba(79,227,255,.06); }
+.hud-btn:hover { background: rgba(79,227,255,.16); }
+.hud-stage { position: relative; height: 300px; margin: 0 -4px; border-radius: 2px; overflow: hidden; background: radial-gradient(ellipse at center, rgba(79,227,255,.07), transparent 70%); }
+.hud-stage.wide { height: 380px; } .hud-stage.tallish { height: 420px; }
+.hud-3d canvas { display: block; }
+.hud-labels { position: absolute !important; top: 0; left: 0; pointer-events: none; }
+.hud-l { font: 500 9.5px var(--font-num); color: #9fe9ff; letter-spacing: .06em; text-shadow: 0 0 6px rgba(0,0,0,.9); white-space: nowrap; pointer-events: none; }
+.hud-l.small { font-size: 9px; color: #bdf3ff; } .hud-l.hot { color: #fff; } .hud-l.amber { color: #ffb547; }
+.hud-l.axis { color: var(--c); text-transform: uppercase; letter-spacing: .12em; font-size: 9px; }
+.hud-l.tick { color: #5f9aab; font-size: 8.5px; } .hud-l.row { color: #9fe9ff; font-size: 9px; } .hud-l.row span { display: inline-block; transform: translateX(52%); }
+.hud-l.core-num { font: 600 44px var(--font-num); color: #fff; text-shadow: 0 0 18px rgba(79,227,255,.9); }
+.hud-l.core-sub { font-size: 9px; letter-spacing: .3em; color: var(--c); }
+.hud-read { position: absolute; left: 8px; right: 8px; bottom: 6px; font-size: 10.5px; color: var(--soft); pointer-events: none; text-shadow: 0 0 4px #000; line-height: 1.35; }
+.hud-gate { position: absolute; right: 8px; top: 8px; z-index: 3; border: 1px solid var(--cd); background: rgba(2,10,14,.8); color: var(--c); font: 500 10px var(--font-num); letter-spacing: .14em; text-transform: uppercase; padding: 6px 10px; border-radius: 2px; }
+.hud-release { display: none; position: absolute; right: 8px; top: 8px; z-index: 3; border: 1px solid #ffb547; background: rgba(2,10,14,.85); color: #ffb547; font: 500 10px var(--font-num); letter-spacing: .14em; text-transform: uppercase; padding: 6px 12px; border-radius: 2px; }
+.hud-scan { padding: 40px 10px; text-align: center; color: var(--soft); font-size: 11px; letter-spacing: .12em; text-transform: uppercase; animation: hudp 1.4s ease-in-out infinite; }
+.hud-head { font: 600 17px/1.3 var(--font); color: #fff; margin: 2px 0 8px; }
+.directive.go .hud-head { color: #3df5a6; } .directive.steady .hud-head { color: #ffb547; } .directive.recover .hud-head { color: #ff6b84; }
+.hud-ul { margin: 0 0 6px; padding: 0 0 0 16px; font: 400 13px/1.5 var(--font); color: var(--ink); }
+.hud-ul li { margin: 3px 0; } .hud-ul li::marker { color: var(--c); content: '\25B8  '; }
+.hud-sub { font-size: 9.5px; letter-spacing: .2em; text-transform: uppercase; color: var(--dim); margin: 10px 0 5px; border-top: 1px dashed var(--cd); padding-top: 8px; }
+.hud-sig { font: 400 12.5px/1.45 var(--font); padding: 6px 9px; margin: 5px 0; border-left: 2px solid var(--c); background: rgba(79,227,255,.05); }
+.hud-sig b { font-family: var(--font-num); font-size: 10.5px; letter-spacing: .1em; text-transform: uppercase; }
+.hud-sig.red { border-color: #ff4d6a; background: rgba(255,77,106,.08); } .hud-sig.red b { color: #ff6b84; }
+.hud-sig.amber { border-color: #ffb547; background: rgba(255,181,71,.07); } .hud-sig.amber b { color: #ffb547; }
+.hud-sig.green { border-color: #3df5a6; } .hud-sig.green b { color: #3df5a6; } .hud-sig.cyan b { color: var(--c); }
+.hud-brief { margin-top: 12px; border-top: 1px solid var(--cd); padding-top: 10px; }
+.hud-msg { font: 400 12.5px/1.45 var(--font); color: var(--soft); padding: 4px 2px; } .hud-msg.warn { color: #ffb547; }
+.hud-foot { font: 400 11px/1.45 var(--font); color: var(--dim); margin-top: 8px; }
+.hud-parts { display: grid; gap: 5px; margin-top: 6px; }
+.hud-part { display: grid; grid-template-columns: 92px 74px minmax(0, 1fr) 96px; align-items: center; gap: 8px; font-size: 11px; }
+.hud-part .v { color: #fff; text-align: right; } .hud-part .n { color: var(--dim); font-size: 10px; text-align: right; }
+.hud-part .bar, .hud-row .bar { position: relative; height: 4px; background: rgba(79,227,255,.1); border-radius: 2px; }
+.hud-part .bar::after { content: ''; position: absolute; left: 50%; top: -3px; bottom: -3px; width: 1px; background: var(--soft); }
+.hud-part .bar i { position: absolute; top: 0; bottom: 0; border-radius: 2px; box-shadow: 0 0 6px currentColor; }
+.hud-gauges { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.hud-gauge { text-align: center; }
+.hud-gauge .ring { position: relative; width: 84px; height: 84px; margin: 0 auto; }
+.hud-gauge svg { width: 100%; height: 100%; transform: rotate(-90deg); }
+.hud-gauge .tr { fill: none; stroke: rgba(79,227,255,.12); stroke-width: 5; }
+.hud-gauge .fg { fill: none; stroke-width: 5; stroke-linecap: round; filter: drop-shadow(0 0 4px currentColor); }
+.hud-gauge b { position: absolute; inset: 0; display: grid; place-items: center; font: 600 17px var(--font-num); color: #fff; }
+.hud-gauge .gt { font-size: 9.5px; letter-spacing: .16em; text-transform: uppercase; color: var(--c); margin-top: 4px; }
+.hud-gauge .gs { font: 400 11px var(--font); color: var(--soft); margin-top: 2px; }
+.hud-list { display: grid; gap: 2px; }
+.hud-row { padding: 7px 4px 7px 10px; border-left: 2px solid var(--cd); }
+.hud-row.good { border-color: #3df5a6; } .hud-row.bad { border-color: #ff4d6a; } .hud-row.pending { border-color: var(--dim); opacity: .75; }
+.hud-row .txt { font: 400 12.5px/1.45 var(--font); }
+.hud-row .meta { display: flex; align-items: center; gap: 8px; font-size: 10px; color: var(--dim); margin-top: 4px; }
+.hud-row .bar { width: 90px; flex: none; } .hud-row .bar i { position: absolute; left: 0; top: 0; bottom: 0; background: var(--c); border-radius: 2px; box-shadow: 0 0 6px var(--c); }
+.hud-ctl { display: flex; flex-wrap: wrap; gap: 6px 10px; margin-bottom: 8px; }
+.hud-pick { display: flex; align-items: center; gap: 6px; font-size: 9.5px; letter-spacing: .14em; text-transform: uppercase; color: var(--dim); flex: 1 1 150px; min-width: 0; }
+.hud-sel { background: rgba(2,10,14,.8); color: var(--ink); border: 1px solid var(--cd); border-radius: 2px; padding: 5px 8px; font: 400 12px var(--font-num); min-width: 0; flex: 1; }
+@media (max-width: 899px) { .hud-sel { font-size: 16px; } .hud-part { grid-template-columns: 78px 66px minmax(0, 1fr); } .hud-part .n { display: none; } }
+@media (min-width: 900px) {
+  .hud-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .hud-card.span2 { grid-column: span 2; } .hud-card.span4 { grid-column: span 4; }
+  .hud-stage { height: 360px; } .hud-stage.wide { height: 460px; } .hud-stage.tallish { height: 480px; }
+  .hud-gauges { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+@media (min-width: 1300px) { .hud-card.span4.half { grid-column: span 2; } }
 </style>
 </head>
 <body>
@@ -240,7 +331,8 @@ svg.hm text.ev { fill: var(--ink-soft); paint-order: stroke; stroke: var(--surfa
 </div>
 
 <div id="app">
-  <section class="page on" id="p-today"></section>
+  <section class="page on" id="p-command"></section>
+  <section class="page" id="p-today"></section>
   <section class="page" id="p-sleep"></section>
   <section class="page" id="p-trends"></section>
   <section class="page" id="p-compare"></section>
@@ -249,7 +341,8 @@ svg.hm text.ev { fill: var(--ink-soft); paint-order: stroke; stroke: var(--surfa
   <section class="page" id="p-log"></section>
   <nav id="tabs">
     <div id="brand">Health</div>
-    <button data-tab="today" class="on"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg>Today</button>
+    <button data-tab="command" class="on"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="8" stroke-dasharray="3 2.2"/><path d="M12 1v3M12 20v3M1 12h3M20 12h3"/></svg>Command</button>
+    <button data-tab="today"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg>Today</button>
     <button data-tab="sleep"><svg viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg>Sleep</button>
     <button data-tab="trends"><svg viewBox="0 0 24 24"><path d="M3 17l6-6 4 4 8-9"/><path d="M15 6h6v6"/></svg>Trends</button>
     <button data-tab="compare"><svg viewBox="0 0 24 24"><circle cx="8" cy="8" r="2"/><circle cx="16" cy="9" r="2"/><circle cx="11" cy="16" r="2"/><circle cx="18" cy="17" r="1.5"/><path d="M3 21V3"/><path d="M3 21h18"/></svg>Compare</button>
@@ -259,6 +352,7 @@ svg.hm text.ev { fill: var(--ink-soft); paint-order: stroke; stroke: var(--surfa
   </nav>
 </div>
 <div id="detail"><div class="inner"></div></div>
+<script src="/command.js"></script>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
 <script>
@@ -453,7 +547,7 @@ svg.hm text.ev { fill: var(--ink-soft); paint-order: stroke; stroke: var(--surfa
       done.forEach(function (r) { var w = Number(r.kg) || 0, n = Number(r.reps) || 0; if (!assist) kg += w * n; if (!top || (assist ? w < top.w : w > top.w) || (w === top.w && n > top.n)) top = { w: w, n: n }; });
       lines.push((LIFT_VARIANT[key] || LIFT_NAME[key.split(':')[0]] || key) + ' ' + (top.w ? top.w + ' kg x ' : '') + (top.n || '-')); });
     if (!sets) return null;
-    return { date: x.date, name: (x.strength ? 'Strength ' + (x.strength === 'B' ? 'B' : 'A') : LIFT_DAY[x.day] || 'Lifting') + (x.deload ? ' (deload)' : ''), sets: sets, kg: kg, lines: lines };
+    return { date: x.date, day: x.day, name: (x.strength ? 'Strength ' + (x.strength === 'B' ? 'B' : 'A') : LIFT_DAY[x.day] || 'Lifting') + (x.deload ? ' (deload)' : ''), sets: sets, kg: kg, lines: lines };
   }
   function liftText(l) { return l.name + ' \u00b7 ' + l.sets + ' sets \u00b7 ' + Math.round(l.kg).toLocaleString('en-GB') + ' kg'; }
   function dayActivityText(d) { return (S.actByDate[d] || []).map(function (a) { return (a.name || 'Activity') + ' ' + ((a.distance_m || 0) / 1000).toFixed(1) + ' km'; }).concat((S.liftByDate[d] || []).map(liftText)).join(', '); }
@@ -1283,13 +1377,15 @@ svg.hm text.ev { fill: var(--ink-soft); paint-order: stroke; stroke: var(--surfa
   // controls that rebuild a page must not send the reader back to the top; tab switches scroll to the top themselves
   function keepScroll(fn) { return function () { var y = window.scrollY, r = fn.apply(this, arguments); window.scrollTo(0, y); return r; }; }
   renderCompare = keepScroll(renderCompare); renderTrends = keepScroll(renderTrends); renderHeat = keepScroll(renderHeat); renderActivity = keepScroll(renderActivity); renderLog = keepScroll(renderLog);
-  var RENDER = { today: renderToday, sleep: renderSleep, trends: renderTrends, compare: renderCompare, heat: renderHeat, activity: renderActivity, log: renderLog };
-  function curTab() { var e = document.querySelector('.page.on'); return e ? e.id.slice(2) : 'today'; }
-  function renderAll() { renderToday(); renderSleep(); renderTrends(); renderCompare(); renderHeat(); renderActivity(); renderLog(); }
+  function renderCommand() { if (window.HCommand) window.HCommand.render(); }
+  var RENDER = { command: renderCommand, today: renderToday, sleep: renderSleep, trends: renderTrends, compare: renderCompare, heat: renderHeat, activity: renderActivity, log: renderLog };
+  function curTab() { var e = document.querySelector('.page.on'); return e ? e.id.slice(2) : 'command'; }
+  function renderAll() { if (curTab() === 'command') { if (window.HCommand) window.HCommand.onTab('command'); renderCommand(); } renderToday(); renderSleep(); renderTrends(); renderCompare(); renderHeat(); renderActivity(); renderLog(); }
   function selectTab(name) { document.querySelectorAll('.page').forEach(function (e) { e.classList.toggle('on', e.id === 'p-' + name); }); document.querySelectorAll('#tabs button').forEach(function (b) { b.classList.toggle('on', b.getAttribute('data-tab') === name); });
-    if (S.daily.length) RENDER[name](); window.scrollTo(0, 0); }
+    if (window.HCommand) window.HCommand.onTab(name); if (S.daily.length) RENDER[name](); window.scrollTo(0, 0); }
   document.querySelectorAll('#tabs button').forEach(function (b) { b.addEventListener('click', function () { selectTab(b.getAttribute('data-tab')); }); });
-  var rz; window.addEventListener('resize', function () { clearTimeout(rz); rz = setTimeout(function () { if (S.daily.length) RENDER[curTab()](); }, 220); });
+  var rz; window.addEventListener('resize', function () { clearTimeout(rz); rz = setTimeout(function () { if (S.daily.length && curTab() !== 'command') RENDER[curTab()](); }, 220); });
+  if (window.HCommand) window.HCommand.attach({ S: S, MK: MK, MET: MET, supa: supa, hm: hm, clock: clock, dayNum: dayNum, dayStr: dayStr, addDays: addDays, fmtDay: fmtDay, fmtShort: fmtShort, localDate: localDate, todayLocal: todayLocal, selectTab: function (n) { selectTab(n); } });
   function show(authed) { $('login').style.display = authed ? 'none' : 'flex'; $('app').style.display = authed ? 'block' : 'none'; }
   function boot() { show(true); $('p-today').innerHTML = '<div class="empty">Loading…</div>'; loadAll().catch(function (e) { $('p-today').innerHTML = '<div class="card empty">Could not load data: ' + esc(e.message || e) + '</div>'; }); }
   $('login-btn').addEventListener('click', function () { $('login-error').textContent = ''; supa.auth.signInWithPassword({ email: $('login-email').value.trim(), password: $('login-password').value }).then(function (res) { if (res.error) $('login-error').textContent = res.error.message; else boot(); }); });
