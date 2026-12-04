@@ -345,6 +345,11 @@ svg.hm text.ev { fill: var(--ink-soft); paint-order: stroke; stroke: var(--surfa
     { k: 'load_7d', l: 'Training load, last 7 days', u: 'pts', f: r0, g: 'Training' },
     { k: 'load_28d', l: 'Training load per week, last 28 days', u: 'pts', f: r0, g: 'Training' },
     { k: 'climb_m', l: 'Climbing (day)', u: 'm', f: r0, sum: true, g: 'Training' },
+    { k: 'lift', l: 'Lifting day (1 = yes)', f: yn, bin: true, sum: true, g: 'Lifting' },
+    { k: 'lift_sets', l: 'Working sets (day)', u: 'sets', f: r0, sum: true, g: 'Lifting' },
+    { k: 'lift_sets_7d', l: 'Working sets, last 7 days', u: 'sets', f: r0, g: 'Lifting' },
+    { k: 'lift_kg', l: 'Volume lifted (day)', u: 'kg', f: r0, sum: true, g: 'Lifting' },
+    { k: 'lift_kg_7d', l: 'Volume lifted, last 7 days', u: 'kg', f: r0, g: 'Lifting' },
     { k: 'over_pint', l: 'Over a pint (1 = yes)', f: yn, bin: true, sum: true, better: -1, g: 'Drinking' },
     { k: 'pints', l: 'Pints (count)', u: 'pints', f: function (v) { return Number.isInteger(v) ? String(v) : v.toFixed(1); }, better: -1, g: 'Drinking' },
     { k: 'pints_7d', l: 'Pints, last 7 days', u: 'pints', f: r0, better: -1, g: 'Drinking' },
@@ -359,12 +364,12 @@ svg.hm text.ev { fill: var(--ink-soft); paint-order: stroke; stroke: var(--surfa
     { k: 'energy', l: 'Energy', f: r1, better: 1, g: 'Check-in' }
   ];
   var MK = {}; MET.forEach(function (m) { MK[m.k] = m; });
-  var MOVING = ['sleep_score', 'recovery_index', 'movement_index', 'avg_hrv', 'sleep_rhr', 'total_sleep_min', 'efficiency', 'restorative_pct', 'deep_min', 'rem_min', 'awake_min', 'temp_dev_c', 'spo2', 'steps', 'run_km_28d', 'active_min_7d', 'load_28d', 'over_pint_7d', 'mood', 'stress', 'energy'];
+  var MOVING = ['lift_sets_7d', 'sleep_score', 'recovery_index', 'movement_index', 'avg_hrv', 'sleep_rhr', 'total_sleep_min', 'efficiency', 'restorative_pct', 'deep_min', 'rem_min', 'awake_min', 'temp_dev_c', 'spo2', 'steps', 'run_km_28d', 'active_min_7d', 'load_28d', 'over_pint_7d', 'mood', 'stress', 'energy'];
 
   // ================= State =================
   var S = { pickDay: null, counts: {}, trips: [], daily: [], byDate: {}, D: {}, dates: [], acts: [], events: [], checkins: {}, drinks: {}, date: null, nightCache: {},
     trendKey: 'avg_hrv', trendCmp: '', range: 365, sm: 14, showEvents: true, sport: 'run', actSel: null,
-    cmp: { x: 'run_km_7d', y: 'avg_hrv', mode: 'daily', lag: 1, range: 0 }, evSel: null, evWin: 60, heat: { key: 'sleep_score', range: 365, mode: 'bands' }, actByDate: {} };
+    cmp: { x: 'run_km_7d', y: 'avg_hrv', mode: 'daily', lag: 1, range: 0 }, evSel: null, evWin: 60, heat: { key: 'sleep_score', range: 365, mode: 'bands' }, actByDate: {}, lifts: [], liftByDate: {} };
   try { var sv_ = JSON.parse(localStorage.getItem('health.prefs') || '{}'); if (sv_.sm) S.sm = sv_.sm; if (sv_.showEvents === false) S.showEvents = false; if (sv_.heatMode) S.heat.mode = sv_.heatMode; } catch (e) {}
   function savePrefs() { try { localStorage.setItem('health.prefs', JSON.stringify({ sm: S.sm, showEvents: S.showEvents, heatMode: S.heat.mode })); } catch (e) {} }
 
@@ -403,6 +408,8 @@ svg.hm text.ev { fill: var(--ink-soft); paint-order: stroke; stroke: var(--surfa
     var rows = S.daily; S.D = {}; S.dates = [];
     if (!rows.length) return;
     var first = rows[0].date, last = rows[rows.length - 1].date; if (S.acts.length) { var lastAct = localDate(S.acts[0].start_time); if (lastAct > last) last = lastAct; }
+    S.liftByDate = {}; S.lifts.forEach(function (l) { (S.liftByDate[l.date] || (S.liftByDate[l.date] = [])).push(l); if (l.date > last) last = l.date; });
+    var firstLift = S.lifts.length ? S.lifts[0].date : null;
     // days from the first recorded activity onward: no recorded activity counts as a rest day (0)
     var sAct = S.acts.filter(function (a) { return a.source === 'strava'; }).map(function (a) { return localDate(a.start_time); }).sort();
     var gAct = S.acts.filter(function (a) { return a.source === 'garmin'; }).map(function (a) { return localDate(a.start_time); }).sort();
@@ -419,6 +426,7 @@ svg.hm text.ev { fill: var(--ink-soft); paint-order: stroke; stroke: var(--surfa
       var pd = perDay[d] || { run_km: 0, ride_km: 0, active_min: 0, climb_m: 0, load: 0, n: 0 }; if (firstAct && d >= firstAct) o.load = pd.load; // no recorded activity = 0 load
       o.activity = (firstAct && d >= firstAct) ? (pd.n > 0 ? 1 : 0) : null; // no recorded activity counts as a rest day
       if (firstAct && d >= firstAct) { o.run_km = pd.run_km; o.ride_km = pd.ride_km; o.active_min = pd.active_min; o.climb_m = pd.climb_m; } // no recorded activity = 0
+      if (firstLift && d >= firstLift) { var ls_ = S.liftByDate[d] || []; o.lift = ls_.length ? 1 : 0; o.lift_sets = ls_.reduce(function (t, l) { return t + l.sets; }, 0); o.lift_kg = ls_.reduce(function (t, l) { return t + l.kg; }, 0); if (ls_.length) o.activity = 1; }
       var tp_ = tripOn(d); o.away = tp_ ? 1 : 0; o.tz_shift_h = tp_ ? Math.abs(tzOffsetH(tp_.tz, d) - tzOffsetH('Europe/London', d)) : 0; o.post_trip = !tp_ && S.trips.some(function (t) { var gap = dayNum(d) - dayNum(t.end_date); return gap > 0 && gap <= 14; }) ? 1 : 0;
       // Pint counts come from the Obsidian drink counter. "Over a pint" is 2 or more pints; 0 or 1 pint counts as not over.
       // For days with a TickTick tick that is what you said at the time; counts logged since the counter started feeding the dashboard win.
@@ -429,8 +437,26 @@ svg.hm text.ev { fill: var(--ink-soft); paint-order: stroke; stroke: var(--surfa
     // rolling loads (only where every day in the window is covered)
     function roll(key, out, win, div) { for (var i = win - 1; i < S.dates.length; i++) { var s = 0, ok = true; for (var j = i - win + 1; j <= i; j++) { var v = S.D[S.dates[j]][key]; if (v == null) { ok = false; break; } s += v; } if (ok) S.D[S.dates[i]][out] = s / (div || 1); } }
     roll('run_km', 'run_km_7d', 7, 1); roll('run_km', 'run_km_28d', 28, 4); roll('ride_km', 'ride_km_7d', 7, 1); roll('active_min', 'active_min_7d', 7, 1); roll('load', 'load_7d', 7, 1); roll('load', 'load_28d', 28, 4);
-    roll('over_pint', 'over_pint_7d', 7, 1); roll('over_pint', 'over_pint_28d', 28, 1); roll('pints', 'pints_7d', 7, 1); roll('pints', 'pints_28d', 28, 4);
+    roll('lift_sets', 'lift_sets_7d', 7, 1); roll('lift_kg', 'lift_kg_7d', 7, 1); roll('over_pint', 'over_pint_7d', 7, 1); roll('over_pint', 'over_pint_28d', 28, 1); roll('pints', 'pints_7d', 7, 1); roll('pints', 'pints_28d', 28, 4);
   }
+
+  // ================= Lifting (read from the Lift app's records; this app never writes them) =================
+  var LIFT_DAY = { pull: 'Pull & abs', push: 'Push & calves', legs: 'Legs & abs' };
+  var LIFT_NAME = { deadlift: 'Deadlift', row: 'Barbell row', pullup: 'Pull-up', curl: 'Curl', abs: 'Ab circuits', abswt: 'Ab circuits', incline: 'Incline bench', ohp: 'Military press', flat: 'Flat bench', lateral: 'Lateral raise', cgbench: 'Close-grip bench', calf: 'Calf raise', squat: 'Squat', legpress: 'Leg press', rdl: 'Romanian deadlift', dbrow: 'Dumbbell row', front: 'Front squat', dips: 'Dips' };
+  var LIFT_VARIANT = { 'pullup:pulldown': 'Lat pulldown', 'pullup:assist': 'Assisted pull-up', 'dips:assist': 'Assisted dips' };
+  // Only ticked working sets count; warm-ups are left out. Volume is weight x reps as logged, skipping assisted machines (that weight is help, not load).
+  function liftSession(x) {
+    if (!x || !/^\d{4}-\d{2}-\d{2}$/.test(x.date) || !x.ex) return null;
+    var sets = 0, kg = 0, lines = [];
+    Object.keys(x.ex).forEach(function (key) { var done = (x.ex[key] || []).filter(function (r) { return r && r.done; }); if (!done.length) return;
+      var assist = /:assist$/.test(key), top = null; sets += done.length;
+      done.forEach(function (r) { var w = Number(r.kg) || 0, n = Number(r.reps) || 0; if (!assist) kg += w * n; if (!top || (assist ? w < top.w : w > top.w) || (w === top.w && n > top.n)) top = { w: w, n: n }; });
+      lines.push((LIFT_VARIANT[key] || LIFT_NAME[key.split(':')[0]] || key) + ' ' + (top.w ? top.w + ' kg x ' : '') + (top.n || '-')); });
+    if (!sets) return null;
+    return { date: x.date, name: (x.strength ? 'Strength ' + (x.strength === 'B' ? 'B' : 'A') : LIFT_DAY[x.day] || 'Lifting') + (x.deload ? ' (deload)' : ''), sets: sets, kg: kg, lines: lines };
+  }
+  function liftText(l) { return l.name + ' \u00b7 ' + l.sets + ' sets \u00b7 ' + Math.round(l.kg).toLocaleString('en-GB') + ' kg'; }
+  function dayActivityText(d) { return (S.actByDate[d] || []).map(function (a) { return (a.name || 'Activity') + ' ' + ((a.distance_m || 0) / 1000).toFixed(1) + ' km'; }).concat((S.liftByDate[d] || []).map(liftText)).join(', '); }
 
   // ================= Series, smoothing, stats =================
   function series(k) { var out = []; S.dates.forEach(function (d) { var v = S.D[d][k]; if (v != null) out.push([dayNum(d), v]); }); return out; }
@@ -628,7 +654,7 @@ svg.hm text.ev { fill: var(--ink-soft); paint-order: stroke; stroke: var(--surfa
     var sc = h('div', { class: 'scores' }); ['sleep_score', 'recovery_index', 'movement_index'].forEach(function (k) { var lv = band(r, k);
       var sp0 = spark(S.dates.filter(function (x) { return x <= S.date && x > addDays(S.date, -45); }).map(function (x) { return S.D[x][k]; }), lv === 'none' ? 'var(--teal)' : COLORS[lv]);
       sc.appendChild(h('button', { class: 'card score', onclick: function () { S.trendKey = k; selectTab('trends'); } }, [h('div', { class: 'lbl' }, [MK[k].l]), h('div', { class: 'big num', style: 'color:' + (lv === 'none' ? 'var(--ink)' : COLORS[lv]) }, [r[k] == null ? '-' : String(r[k])]), h('div', { class: 'tag', html: dot(lv) + ' ' + esc(LABEL[lv] || '') }), h('div', { class: 'scorespark', html: sp0 })])); });
-    var keys = ['avg_hrv', 'sleep_rhr', 'total_sleep_min', 'efficiency', 'restorative_pct', 'deep_min', 'rem_min', 'bedtime', 'steps', 'vo2_max', 'spo2', 'temp_dev_c', 'run_km_28d', 'load_28d', 'over_pint_7d', 'mood', 'stress', 'energy'];
+    var keys = ['avg_hrv', 'sleep_rhr', 'total_sleep_min', 'efficiency', 'restorative_pct', 'deep_min', 'rem_min', 'bedtime', 'steps', 'vo2_max', 'spo2', 'temp_dev_c', 'run_km_28d', 'load_28d', 'lift_sets_7d', 'over_pint_7d', 'mood', 'stress', 'energy'];
     var g = h('div', { class: 'grid' }); keys.forEach(function (k) { var v = D[k]; if (v == null) return; var lv = band(r, k), m = MK[k], d = '', base = avg(S.dates.filter(function (x) { return x < S.date && x >= addDays(S.date, -30); }).map(function (x) { return S.D[x][k]; }));
       if (base != null && m.better) { var diff = v - base, pct = base ? diff / Math.abs(base) * 100 : 0; d = Math.abs(pct) >= 1 ? (diff > 0 ? '▲ ' : '▼ ') + Math.abs(pct).toFixed(0) + '% vs 30d' : '≈ 30d avg'; }
       var sp = spark(S.dates.filter(function (x) { return x <= S.date && x > addDays(S.date, -30); }).map(function (x) { return S.D[x][k]; }));
@@ -712,8 +738,9 @@ svg.hm text.ev { fill: var(--ink-soft); paint-order: stroke; stroke: var(--surfa
         pop.appendChild(h('div', { class: 'pr' }, [h('span', {}, [mm.l]), h('span', { class: 'n' }, [v == null ? 'no data' : f(v) + (mm.u && mm.f !== hm && mm.f !== clock ? ' ' + mm.u : '') + (sv_ != null ? '  (' + (mm.bin ? Math.round(sv_ * 100) + '% of days yes' : 'trend ' + f(sv_)) + ')' : '')])])); });
       var span = dayNum(S.dates[S.dates.length - 1]) - Math.max(winCut, dayNum(S.dates[0])), tol = Math.max(0, Math.ceil(10 / Math.max(100, geo.W - 50) * span)), evs = S.events.filter(function (e) { return Math.abs(dayNum(e.date) - day) <= tol; }); if (evs.length) pop.appendChild(h('div', { class: 'ps' }, [h('div', { class: 'pl' }, [evs.length > 1 ? 'Events nearby' : 'Event']), h('div', {}, [evs.map(function (e) { return fmtShort(dayNum(e.date)) + '  ' + e.label; }).join('\n')])])); if (evs.length) pop.lastChild.lastChild.style.whiteSpace = 'pre-line';
       var tpo = tripOn(ds); if (tpo) pop.appendChild(h('div', { class: 'ps' }, [h('div', { class: 'pl' }, ['Away']), h('div', {}, [tpo.place + '  (' + tpo.tz.replace('_', ' ') + ')'])]));
-      var acts = (S.actByDate[ds] || []).slice().sort(function (a, b) { return a.start_time < b.start_time ? -1 : 1; }), isAct = keys.some(function (kk) { return MK[kk].g === 'Training' || MK[kk].g === 'Activity'; });
-      if (acts.length || isAct) { var sec = h('div', { class: 'ps' }, [h('div', { class: 'pl' }, [acts.length > 1 ? 'Activities that day' : 'Activity that day'])]);
+      var acts = (S.actByDate[ds] || []).slice().sort(function (a, b) { return a.start_time < b.start_time ? -1 : 1; }), isAct = keys.some(function (kk) { return MK[kk].g === 'Training' || MK[kk].g === 'Activity' || MK[kk].g === 'Lifting'; }), lifts = S.liftByDate[ds] || [];
+      if (lifts.length) pop.appendChild(h('div', { class: 'ps' }, [h('div', { class: 'pl' }, ['Lifting'])].concat(lifts.map(function (l) { return h('div', {}, [h('div', {}, [liftText(l)]), h('div', { class: 'sub' }, [l.lines.join(' \u00b7 ')])]); }))));
+      if (acts.length || (isAct && !lifts.length)) { var sec = h('div', { class: 'ps' }, [h('div', { class: 'pl' }, [acts.length > 1 ? 'Activities that day' : 'Activity that day'])]);
         if (!acts.length) sec.appendChild(h('div', {}, ['No recorded activity']));
         acts.forEach(function (a) { var km = (a.distance_m || 0) / 1000, ride = sportKind(a) === 'ride', bits = [];
           if (km >= 0.05) bits.push(km.toFixed(km < 10 ? 2 : 1) + ' km'); bits.push(dur(a.moving_time_s || 0)); if (km >= 0.05 && a.moving_time_s) bits.push(ride ? (km / (a.moving_time_s / 3600)).toFixed(1) + ' km/h' : paceStr(a.moving_time_s / km) + ' /km'); if (a.avg_hr) bits.push(Math.round(a.avg_hr) + ' bpm'); bits.push('load ' + Math.round(trimp(a)));
@@ -758,12 +785,12 @@ svg.hm text.ev { fill: var(--ink-soft); paint-order: stroke; stroke: var(--surfa
   var CLUSTER = {}; [['hr', ['avg_hrv', 'sleep_rhr', 'avg_hr']], ['sleep', ['total_sleep_min', 'time_in_bed_min', 'efficiency', 'restorative_pct', 'deep_min', 'rem_min', 'light_min', 'awake_min', 'cycles_full']], ['body', ['temp_dev_c', 'avg_body_temp_c', 'spo2']], ['scores', ['sleep_score', 'recovery_index', 'movement_index']]].forEach(function (c_) { c_[1].forEach(function (k_) { CLUSTER[k_] = c_[0]; }); });
   function famOf(k) { return k.replace(/_(7d|28d)$/, ''); }
   // Smoothed (or raw, when detail is at "points") values of every measure on the current detail setting, aligned to S.dates.
-  function smCols(sm) { var key = Math.round(sm * 10) + '|' + S.dates.length + '|' + Object.keys(S.drinks).length + '|' + S.acts.length; if (S.smc && S.smc.key === key) return S.smc.cols;
+  function smCols(sm) { var key = Math.round(sm * 10) + '|' + S.dates.length + '|' + Object.keys(S.drinks).length + '|' + S.acts.length + '|' + S.lifts.length; if (S.smc && S.smc.key === key) return S.smc.cols;
     var cols = {}, d0 = dayNum(S.dates[0]), n = S.dates.length; MET.forEach(function (m) { var pts = series(m.k), sp = sm >= 1.5 ? smoothPts(pts, sm) : pts, arr = new Array(n); for (var i = 0; i < n; i++) arr[i] = null; sp.forEach(function (q) { if (q[1] != null) arr[q[0] - d0] = q[1]; }); cols[m.k] = arr; }); S.smc = { key: key, cols: cols }; return cols; }
   function lagPair(xk, yk, L) { var c = smCols(S.sm), X = c[xk], Y = c[yk], xs = [], ys = [], ds = []; for (var t = L; t < Y.length; t++) { var x = X[t - L], y = Y[t]; if (x != null && y != null) { xs.push(x); ys.push(y); ds.push(S.dates[t]); } } return { xs: xs, ys: ys, ds: ds }; }
   function colOf(k) { return S.dates.map(function (d) { var v = S.D[d][k]; return v == null || isNaN(v) ? null : v; }); }
   function corr3(a, b) { var n = a.length; if (n < 8) return null; var ma = 0, mb = 0, i; for (i = 0; i < n; i++) { ma += a[i]; mb += b[i]; } ma /= n; mb /= n; var sab = 0, saa = 0, sbb = 0; for (i = 0; i < n; i++) { var x = a[i] - ma, y = b[i] - mb; sab += x * y; saa += x * x; sbb += y * y; } return saa > 0 && sbb > 0 ? sab / Math.sqrt(saa * sbb) : null; }
-  function causeLinks(mode) { var key = mode + '|' + Math.round(S.sm * 10) + '|' + S.dates.length + '|' + Object.keys(S.drinks).length + '|' + S.acts.length; S.clCache = S.clCache || {}; if (S.clCache[key]) return S.clCache[key];
+  function causeLinks(mode) { var key = mode + '|' + Math.round(S.sm * 10) + '|' + S.dates.length + '|' + Object.keys(S.drinks).length + '|' + S.acts.length + '|' + S.lifts.length; S.clCache = S.clCache || {}; if (S.clCache[key]) return S.clCache[key];
     var cols = smCols(S.sm); var lags = mode === 'lead' ? [1, 2, 3, 5, 7] : [0], out = {};
     OUTCOMES.forEach(function (yk) { MET.forEach(function (xm) { var xk = xm.k; if (xk === yk || famOf(xk) === famOf(yk) || /_28d$/.test(xk) || (CLUSTER[xk] && CLUSTER[xk] === CLUSTER[yk])) return; var best = null;
       lags.forEach(function (L) { var xs = [], ys = [], zs = [], X = cols[xk], Y = cols[yk];
@@ -930,7 +957,7 @@ svg.hm text.ev { fill: var(--ink-soft); paint-order: stroke; stroke: var(--surfa
 
 
   // ================= Heatmap =================
-  var HEAT_ROWS = ['sleep_score', 'recovery_index', 'movement_index', 'avg_hrv', 'sleep_rhr', 'total_sleep_min', 'efficiency', 'restorative_pct', 'bedtime', 'steps', 'run_km_28d', 'active_min_7d', 'load_28d', 'over_pint_7d', 'away', 'mood', 'stress', 'energy'];
+  var HEAT_ROWS = ['sleep_score', 'recovery_index', 'movement_index', 'avg_hrv', 'sleep_rhr', 'total_sleep_min', 'efficiency', 'restorative_pct', 'bedtime', 'steps', 'run_km_28d', 'active_min_7d', 'load_28d', 'lift_sets_7d', 'over_pint_7d', 'away', 'mood', 'stress', 'energy'];
   var BANDED = ['sleep_score', 'recovery_index', 'movement_index', 'total_sleep_min', 'time_in_bed_min', 'restorative_pct', 'efficiency', 'temp_dev_c'];
   // z is the distance from the measure's own average in standard deviations. better: 1 high is good, -1 high is bad, otherwise neutral.
   function heatFill(z, better) { var a = Math.min(1, 0.12 + Math.abs(z) / 2.2 * 0.88);
@@ -995,7 +1022,7 @@ svg.hm text.ev { fill: var(--ink-soft); paint-order: stroke; stroke: var(--surfa
         function mv(ev) { var r = svg.getBoundingClientRect(), k = W / r.width, x = ((ev.touches ? ev.touches[0].clientX : ev.clientX) - r.left) * k, y = ((ev.touches ? ev.touches[0].clientY : ev.clientY) - r.top) * k, ci = Math.floor(x / pitch), ri = Math.floor((y - tp) / pitch);
           var c = cells.find(function (q) { return q.x === ci * pitch && q.y === tp + ri * pitch; }); if (!c) { hv.setAttribute('opacity', 0); return; } hv.setAttribute('x', c.x); hv.setAttribute('y', c.y); hv.setAttribute('opacity', 1);
           if (isDrink) { read.textContent = fmtDay(c.d) + '  ' + (c.v == null ? 'not logged' : c.v ? 'Over a pint' : 'Under a pint'); }
-          else if (isAct) { var al = S.actByDate[c.d] || []; read.textContent = fmtDay(c.d) + '  ' + (c.v == null ? 'no activity source' : c.v ? al.map(function (a) { return (a.name || 'Activity') + ' ' + ((a.distance_m || 0) / 1000).toFixed(1) + ' km'; }).join(', ') : 'no activity'); }
+          else if (isAct) { read.textContent = fmtDay(c.d) + '  ' + (c.v == null ? 'no activity source' : c.v ? dayActivityText(c.d) : 'no activity'); }
           else { var lv = c.v == null ? 'none' : scoreLevel(c.v); read.textContent = fmtDay(c.d) + '  ' + (c.v == null ? 'no data' : c.v + '  ' + LABEL[lv]); } }
         svg.addEventListener('pointermove', mv); svg.addEventListener('pointerdown', mv); setTimeout(function () { pn.wrap.scrollLeft = pn.wrap.scrollWidth; }, 0);
         var pc = function (x) { return cnt.n ? Math.round(x / cnt.n * 100) + '%' : '-'; };
@@ -1005,7 +1032,7 @@ svg.hm text.ev { fill: var(--ink-soft); paint-order: stroke; stroke: var(--surfa
       return card;
     }
     var deck = h('div', { class: 'deck' }); p.appendChild(deck); var fw = deck;
-    [['sleep_score', 'Sleep'], ['recovery_index', 'Recovery'], ['movement_index', 'Movement'], ['activity', 'Activity (any Strava or Garmin activity)'], ['over_pint', 'Over a pint (drinking habit)']].forEach(function (a) { var c = calCard(a[0], a[1]); c.setAttribute('data-key', 'cal:' + a[0]); fw.appendChild(c); c.draw(); });
+    [['sleep_score', 'Sleep'], ['recovery_index', 'Recovery'], ['movement_index', 'Movement'], ['activity', 'Activity (Strava, Garmin or Lift)'], ['over_pint', 'Over a pint (drinking habit)']].forEach(function (a) { var c = calCard(a[0], a[1]); c.setAttribute('data-key', 'cal:' + a[0]); fw.appendChild(c); c.draw(); });
     p.appendChild(h('div', { class: 'note', style: 'margin:-2px 0 10px' }, ['Each square is one day, each column one week, Monday at the top. Activity covers Strava to 24 May 2026 and Garmin runs from 10 Aug 2026; dashed squares have no activity source.']));
 
     // --- always-on strip: sleep, recovery, movement and whether there was an activity, day by day
@@ -1029,12 +1056,12 @@ svg.hm text.ev { fill: var(--ink-soft); paint-order: stroke; stroke: var(--surfa
       var D = S.D[d], row = S.byDate[d] || {}, pick = SR[ri][0], txt;
       if (pick === 'away') { var tpd = tripOn(d); txt = tpd ? 'away: ' + tpd.place : 'at home'; }
       else if (pick === 'over_pint') txt = D.over_pint == null ? 'not logged' : D.over_pint ? 'over a pint' : 'under a pint';
-      else if (pick === 'activity') { var al = S.actByDate[d] || []; txt = D.activity == null ? 'no activity source for this day' : D.activity ? al.map(function (a) { return (a.name || 'Activity') + ' ' + ((a.distance_m || 0) / 1000).toFixed(1) + ' km'; }).join(', ') : 'no activity recorded'; txt = 'Activity: ' + txt; }
+      else if (pick === 'activity') { txt = 'Activity: ' + (D.activity == null ? 'no activity source for this day' : D.activity ? dayActivityText(d) : 'no activity recorded'); }
       else { var v = D[pick], lv = band(row, pick); txt = SR[ri][1].charAt(0) + SR[ri][1].slice(1).toLowerCase() + ': ' + (v == null ? 'no data' : v + (lv !== 'none' ? '  ' + LABEL[lv] : '')); }
       sread.textContent = fmtDay(d) + '  ' + txt; }
     ssvg.addEventListener('pointermove', sMove); ssvg.addEventListener('pointerdown', sMove); setTimeout(function () { sp.wrap.scrollLeft = sp.wrap.scrollWidth; }, 0);
     sc.appendChild(h('div', { class: 'swatches', html: (useBandsMode ? BANDSW : RELSW) + '<span style="margin-left:10px"><i style="background:var(--teal)"></i> activity recorded, <b style="color:var(--opt)">green</b> = under a pint, <b style="color:var(--bad)">red</b> = over a pint <i style="background:var(--fill)"></i> none <i style="background:none;border:1px dashed var(--c-grid)"></i> no source for that day</span>' }));
-    sc.appendChild(h('div', { class: 'note' }, ['Activity is any Strava or Garmin activity. Strava covers Feb 2025 to 24 May 2026; Garmin runs only since 10 Aug 2026, so rides after May are not recorded and the gap between is marked as no source.']));
+    sc.appendChild(h('div', { class: 'note' }, ['Activity is any Strava or Garmin activity, or a Lift workout. Lifting is not part of training load or training time, because Lift records no duration or heart rate. Strava covers Feb 2025 to 24 May 2026; Garmin runs only since 10 Aug 2026, so rides after May are not recorded and the gap between is marked as no source.']));
 
     // --- overview: all measures by week
     var oc = h('div', { class: 'card chartcard', style: 'margin-bottom:10px' }), oread = h('div', { class: 'read num' }), op = pinned(oc, 'All measures, week by week', oread); oc.setAttribute('data-key', 'overview'); deck.appendChild(oc);
@@ -1123,6 +1150,9 @@ svg.hm text.ev { fill: var(--ink-soft); paint-order: stroke; stroke: var(--surfa
   function renderActivity() {
     var p = $('p-activity'); p.innerHTML = ''; var runs = S.acts.filter(function (a) { return sportKind(a) === 'run'; }), list = S.acts.filter(function (a) { return S.sport === 'all' || sportKind(a) === S.sport; });
     p.appendChild(h('div', { class: 'head' }, [h('div', {}, [h('h1', {}, ['Activity']), h('div', { class: 'sub' }, [S.acts.length + ' recorded · ' + runs.length + ' runs'])])]));
+    if (S.lifts.length) { var lc = h('div', { class: 'card', style: 'margin-bottom:10px;padding:12px' }, [h('div', { class: 'lbl', style: 'margin-bottom:6px' }, ['Lifting \u00b7 ' + S.lifts.length + (S.lifts.length === 1 ? ' workout' : ' workouts') + ' from Lift'])]);
+      S.lifts.slice().reverse().slice(0, 8).forEach(function (l) { lc.appendChild(h('div', { style: 'padding:7px 0;border-top:1px solid var(--c-grid)' }, [h('div', { style: 'font-size:13.5px;font-weight:600' }, [fmtDay(l.date) + ' \u00b7 ' + liftText(l)]), h('div', { class: 'sub' }, [l.lines.join(' \u00b7 ')])])); });
+      lc.appendChild(h('div', { class: 'note' }, ['Ticked working sets only, heaviest set shown for each lift. Volume is weight x reps as logged, so a dumbbell counts once.'])); p.appendChild(lc); }
     var last = S.dates[S.dates.length - 1], r28 = S.D[last] && S.D[last].run_km_28d, longest = runs.reduce(function (m, a) { return Math.max(m, a.distance_m || 0); }, 0);
     var yr = runs.filter(function (a) { return a.start_time >= (new Date().getFullYear() - 0) + '-01-01'; }).reduce(function (s, a) { return s + (a.distance_m || 0); }, 0) / 1000;
     var st = h('div', { class: 'stats' }); [['Runs', runs.length], ['Run km this year', r1(yr)], ['Longest run', (longest / 1000).toFixed(1) + ' km'], ['Km per week (28d)', r28 != null ? r1(r28) : '-'], ['Rides', S.acts.filter(function (a) { return sportKind(a) === 'ride'; }).length], ['All km', r0(S.acts.reduce(function (s, a) { return s + (a.distance_m || 0); }, 0) / 1000)]].forEach(function (a) {
@@ -1239,12 +1269,14 @@ svg.hm text.ev { fill: var(--ink-soft); paint-order: stroke; stroke: var(--surfa
   // ================= Data + shell =================
   function loadAll() {
     return Promise.all([supa.from('health_uh_daily').select('*').order('date', { ascending: true }).range(0, 4999), supa.from('health_activities').select('*').order('start_time', { ascending: false }).range(0, 4999),
-      supa.from('health_events').select('*').order('date', { ascending: true }).range(0, 999), supa.from('health_checkins').select('*').range(0, 4999), supa.from('health_drinks').select('*').range(0, 4999), supa.from('health_trips').select('*').order('start_date', { ascending: true }).range(0, 499), supa.from('health_drink_counts').select('*').range(0, 4999)]).then(function (rs) {
+      supa.from('health_events').select('*').order('date', { ascending: true }).range(0, 999), supa.from('health_checkins').select('*').range(0, 4999), supa.from('health_drinks').select('*').range(0, 4999), supa.from('health_trips').select('*').order('start_date', { ascending: true }).range(0, 499), supa.from('health_drink_counts').select('*').range(0, 4999),
+      supa.from('lift_records').select('key,data').like('key', 's|%').eq('deleted', false).order('key', { ascending: true }).range(0, 999)]).then(function (rs) {
       if (rs[0].error) throw rs[0].error; if (rs[1].error) throw rs[1].error;
       S.trips = rs[5].error ? [] : (rs[5].data || []); S.counts = {}; (rs[6].error ? [] : (rs[6].data || [])).forEach(function (c) { S.counts[c.date] = c; });
       S.daily = rs[0].data || []; S.daily.forEach(function (r) { r._tz0 = r.timezone; }); applyTz(); S.byDate = {}; S.daily.forEach(function (r) { S.byDate[r.date] = r; }); S.acts = rs[1].data || [];
       S.events = rs[2].error ? [] : (rs[2].data || []); S.checkins = {}; (rs[3].error ? [] : (rs[3].data || [])).forEach(function (c) { S.checkins[c.date] = c; });
       S.drinks = {}; (rs[4].error ? [] : (rs[4].data || [])).forEach(function (c) { S.drinks[c.date] = c.over_pint; });
+      S.lifts = (rs[7].error ? [] : (rs[7].data || [])).map(function (r) { return liftSession(r.data); }).filter(Boolean).sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; });
       buildTable(); var withSleep = S.daily.filter(function (r) { return r.sleep_score != null; }); S.date = (withSleep.length ? withSleep[withSleep.length - 1] : S.daily[S.daily.length - 1] || {}).date || todayLocal();
       renderAll(); });
   }
