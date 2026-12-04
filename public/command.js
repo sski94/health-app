@@ -44,7 +44,7 @@
     const v = Math.abs(d) >= 10 ? Math.round(Math.abs(d)) : Math.abs(d) >= 1 ? Math.abs(d).toFixed(1) : Math.abs(d).toFixed(2);
     return (d >= 0 ? '+' : '-') + v + (m.u ? ' ' + m.u : '');
   }
-  const lowerFirst = (s) => s.charAt(0).toLowerCase() + s.slice(1);
+  const lowerFirst = (s) => (/^[A-Z][A-Z0-9]/.test(s) ? s : s.charAt(0).toLowerCase() + s.slice(1));
 
   // Training plan (from the strength and Zone 2 plans). Day numbers: 0 Sunday ... 6 Saturday.
   const PLAN = { 5: 'bike', 6: 'lift', 0: 'lift', 1: 'lift' };
@@ -294,6 +294,7 @@
     };
     renderer.domElement.addEventListener('pointerup', (e) => { if (downAt && Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) < 6) pick(e, false); downAt = null; });
     if (!coarse) renderer.domElement.addEventListener('pointermove', (e) => { if (e.buttons === 0) pick(e, true); });
+    v.go = (name) => { const pr = name === 'top' && v.top ? v.top() : v.home; if (!pr) return; controls.autoRotate = false; camera.position.copy(pr.p); controls.target.copy(pr.t); camera.updateProjectionMatrix(); controls.update(); };
     v.resize = () => { const w = W(), hh = Hh(); renderer.setSize(w, hh); labels.setSize(w, hh); camera.aspect = w / hh; camera.updateProjectionMatrix(); };
     v.dispose = () => { v.alive = false; controls.dispose(); scene.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) [].concat(o.material).forEach((m) => { if (m.map) m.map.dispose(); m.dispose(); }); }); renderer.dispose(); renderer.forceContextLoss && renderer.forceContextLoss(); };
     const io = new IntersectionObserver((en) => { v.onScreen = en[0].isIntersecting; }, { threshold: 0 }); io.observe(host); v.io = io;
@@ -323,6 +324,10 @@
   let looping = false;
   function clearViews() { views.splice(0).forEach((v) => { v.io.disconnect(); v.dispose(); }); }
 
+  function gradientLegend(title, lo, hi, better) {
+    const g = better === 1 ? [COL.red, COL.amber, COL.green] : better === -1 ? [COL.green, COL.amber, COL.red] : [COL.violet, COL.cyan];
+    return h('div', { class: 'hud-leg' }, [h('div', { class: 'gt' }, [title]), h('div', { class: 'grad', style: 'background:linear-gradient(90deg,' + g.join(',') + ')' }), h('div', { class: 'ends' }, [h('span', {}, [lo]), h('span', {}, [hi])])]);
+  }
   // ---- percentile-based axis range, so one odd day does not squash everything
   function axisRange(vals) { const lo = quantile(vals, .02), hi = quantile(vals, .98); return lo === hi ? [lo - 1, hi + 1] : [lo, hi]; }
   function rows(keys, lagMap) {
@@ -356,12 +361,18 @@
     const pg = new THREE.BufferGeometry(); pg.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     const parts = new THREE.Points(pg, new THREE.PointsMaterial({ size: .05, color: COL.cyan, map: dotTexture(), transparent: true, opacity: .6, depthWrite: false, blending: THREE.AdditiveBlending })); sc.add(parts);
     v.tick = (t) => { core.rotation.y = t * .25; core.rotation.x = t * .11; const s = 1 + Math.sin(t * 2.2) * .04; inner.scale.set(s, s, s); glow.material.opacity = .4 + Math.sin(t * 2.2) * .12; parts.rotation.y = -t * .03; if (!still) spin.forEach(([g, sp]) => { g.rotation.z = t * sp; }); };
-    v.read.textContent = 'Readiness ' + (A.readiness == null ? 'n/a' : A.readiness) + ' · night of ' + H.fmtDay(A.day);
+    v.read.textContent = 'Night of ' + H.fmtDay(A.day);
+    const r = A.readiness, word = r == null ? 'not available' : r >= 65 ? 'clearly better than a normal night for you' : r >= 55 ? 'a bit better than normal' : r >= 45 ? 'about normal' : r >= 35 ? 'a bit worse than normal' : 'clearly worse than normal';
+    const strongest = A.comps.slice().sort((a, b) => Math.abs(b.z) - Math.abs(a.z))[0];
+    v.takeaway = [['Readiness ' + (r == null ? '-' : r) + ': ', word + '.'], strongest ? ['Biggest factor: ', strongest.label + ' at ' + fmtV(strongest.k, strongest.v) + ' against your normal of ' + fmtV(strongest.k, strongest.mu) + '.'] : null].filter(Boolean);
+    v.how = ['The big number is readiness: 50 means last night was a normal night for you. Above 60 is a good night, below 40 a poor one.',
+      'The four rings, from the inside out: readiness, sleep score, recovery and movement. How far each coloured ring goes round is its score out of 100 (full circle = 100).',
+      'The bars underneath show what readiness is made of: each measure against your own 30-day normal. Green to the right is better than normal, red to the left is worse.'];
   }
 
   // ---- 2. Day cloud
   const CLOUD_KEYS = ['avg_hrv', 'sleep_rhr', 'sleep_score', 'recovery_index', 'total_sleep_min', 'deep_min', 'bedtime', 'steps', 'load', 'load_7d', 'active_min_7d', 'lift_sets_7d', 'pints_7d', 'over_pint_7d', 'temp_dev_c', 'mood', 'stress', 'energy'];
-  const CL = { x: 'load_7d', y: 'avg_hrv', z: 'total_sleep_min', c: 'recovery_index', range: 365 };
+  const CL = { x: 'bedtime', y: 'steps', z: 'total_sleep_min', c: 'recovery_index', range: 365 };
   function viewCloud(host, A) {
     const v = makeView(host, { cam: [3.3, 2.3, 3.9], spinSpeed: .45, pickR: .12, minD: 2 }), sc = v.scene;
     floorGrid(sc, 6, -1.5);
@@ -387,7 +398,24 @@
     ax(CL.x, [-b, -b - .18, -b], [b, -b - .18, -b], [0, -b - .42, -b]); ax(CL.y, [-b - .2, -b, -b], [-b - .2, b, -b], [-b - .3, 0, -b]); ax(CL.z, [-b, -b - .18, -b], [-b, -b - .18, b], [-b, -b - .42, 0]);
     const sel = new THREE.Mesh(new THREE.RingGeometry(.13, .17, 32), new THREE.MeshBasicMaterial({ color: COL.amber, side: THREE.DoubleSide, transparent: true, opacity: 0 })); sc.add(sel);
     const info = (r) => H.fmtDay(r.d) + '  ' + [CL.x, CL.y, CL.z, CL.c].map((k) => H.MK[k].l + ' ' + fmtV(k, r[k])).join(' · ');
-    v.read.textContent = n + ' days · colour: ' + H.MK[CL.c].l + ' (green better). ' + (coarse ? 'Tap a point.' : 'Hover a point.');
+    v.read.textContent = n + ' days. ' + (coarse ? 'Tap a dot for that day.' : 'Hover a dot for that day.');
+    // what separates the best days from the worst, by the colour measure
+    const cv = data.map((r) => r[CL.c]), lo3 = quantile(cv, 1 / 3), hi3 = quantile(cv, 2 / 3), neutral = !better;
+    const top = data.filter((r) => (better === -1 ? r[CL.c] <= lo3 : r[CL.c] >= hi3)), bot = data.filter((r) => (better === -1 ? r[CL.c] >= hi3 : r[CL.c] <= lo3));
+    const cn = lowerFirst(H.MK[CL.c].l), good = neutral ? 'high-' + cn + ' days (cyan)' : 'best ' + cn + ' days (green)', bad = neutral ? 'low-' + cn + ' days (violet)' : 'worst (red)';
+    const axes = [CL.x, CL.y, CL.z].filter((k, i, a) => k !== CL.c && a.indexOf(k) === i).map((k) => { const all = data.map((r) => r[k]), s_ = Math.sqrt(variance(all, mean(all))) || 1, m1 = median(top.map((r) => r[k])), m0 = median(bot.map((r) => r[k])); return { k, m1, m0, e: (m1 - m0) / s_ }; }).sort((a, b) => Math.abs(b.e) - Math.abs(a.e));
+    v.takeaway = [];
+    if (axes.length && top.length >= 5 && bot.length >= 5) {
+      const a0 = axes[0];
+      v.takeaway.push(Math.abs(a0.e) >= .3 ? ['Clearest difference: ', H.MK[a0.k].l + ' is typically ' + fmtV(a0.k, a0.m1) + ' on your ' + good + ', against ' + fmtV(a0.k, a0.m0) + ' on your ' + bad + '.'] : ['No clear split: ', 'none of these measures differs much between your ' + good + ' and ' + bad + '. Try other measures.']);
+      axes.slice(Math.abs(a0.e) >= .3 ? 1 : 0).forEach((a) => v.takeaway.push([H.MK[a.k].l + ': ', fmtV(a.k, a.m1) + ' against ' + fmtV(a.k, a.m0) + (Math.abs(a.e) < .3 ? ' (little difference).' : '.')]));
+    }
+    v.takeaway.push(['Latest day: ', H.fmtShort(H.dayNum(last.d)) + ', ' + cn + ' ' + fmtV(CL.c, last[CL.c]) + (last[CL.c] >= hi3 ? ' (top third of days).' : last[CL.c] <= lo3 ? ' (bottom third of days).' : ' (middle third).')]);
+    v.legendEl = gradientLegend(H.MK[CL.c].l, fmtV(CL.c, R[CL.c][0]), fmtV(CL.c, R[CL.c][1]), better);
+    v.how = ['Every dot is one day from the last ' + (CL.range ? (CL.range === 365 ? 'year' : Math.round(CL.range / 30) + ' months') : 'all your data') + '.',
+      'Three positions, like a room: left to right is ' + lowerFirst(H.MK[CL.x].l) + ', floor to ceiling is ' + lowerFirst(H.MK[CL.y].l) + ', front to back is ' + lowerFirst(H.MK[CL.z].l) + '. The numbers at the ends of the cyan axes are the low and high values.',
+      'Colour is ' + lowerFirst(H.MK[CL.c].l) + (neutral ? ': violet low, cyan high.' : ': green good, red poor.') + ' Look for where the green and red dots gather apart: that is what your good and bad days differ on.',
+      'The bright trail joins the last 14 days; the white ring is the latest one. Drag to turn the cloud, scroll to zoom.'];
     v.onPick = (ray) => { const hit = ray.intersectObject(pts)[0]; if (!hit) return; const r = data[hit.index]; sel.position.set(...[0, 1, 2].map((j) => pos[hit.index * 3 + j])); sel.material.opacity = 1; v.read.textContent = info(r); };
     v.tick = (t) => { halo.lookAt(v.camera.position); sel.lookAt(v.camera.position); const s = 1 + Math.sin(t * 3) * .25; halo.scale.set(s, s, s); };
   }
@@ -413,7 +441,7 @@
     const pre = [];
     for (let i = 0; i < P.count; i++) { const gx = (P.getX(i) / size + .5), gz = (P.getZ(i) / size + .5), X = Rx[0] + gx * (Rx[1] - Rx[0]), Y = Ry[0] + (1 - gz) * (Ry[1] - Ry[0]);
       let a_ = 0, b_ = 0; data.forEach((r) => { const dx = (r.x - X) / bwx, dy = (r.y - Y) / bwy, w = Math.exp(-.5 * (dx * dx + dy * dy)); a_ += w * r.z; b_ += w; }); if (b_ >= 1) pre.push(a_ / b_); }
-    if (pre.length > 4) { const lo = Math.min(...pre), hi = Math.max(...pre), pad = Math.max((hi - lo) * .15, 1e-6); Rz[0] = lo - pad; Rz[1] = hi + pad; }
+    if (pre.length > 4) { const lo = quantile(pre, .04), hi = quantile(pre, .96), pad = Math.max((hi - lo) * .04, 1e-6); Rz[0] = lo - pad; Rz[1] = hi + pad; }
     const zmap = (z) => (clamp((z - Rz[0]) / (Rz[1] - Rz[0]), -.35, 1.35) - .5) * 2.4;
     for (let i = 0; i < P.count; i++) {
       const gx = (P.getX(i) / size + .5), gz = (P.getZ(i) / size + .5), X = Rx[0] + gx * (Rx[1] - Rx[0]), Y = Ry[0] + (1 - gz) * (Ry[1] - Ry[0]);
@@ -436,9 +464,23 @@
     sc.add(label(H.MK[SF.z].l + ' that night', 'axis hot', [-hs - .2, 1.55, -hs])); addLine(sc, [[-hs, -1.6, -hs], [-hs, 1.3, -hs]], COL.cyan, .6);
     sc.add(label(fmtV(SF.z, Rz[1]), 'tick', [-hs - .25, zmap(Rz[1]), -hs])); sc.add(label(fmtV(SF.z, Rz[0]), 'tick', [-hs - .25, zmap(Rz[0]), -hs]));
     // best and worst corner of the well-supported part of the surface
+    const zn = lowerFirst(H.MK[SF.z].l), xn = lowerFirst(nm(SF.x, lx)), yn = lowerFirst(nm(SF.y, ly)), zsd = Math.sqrt(variance(data.map((r) => r.z), mean(data.map((r) => r.z)))) || 1;
+    v.takeaway = [];
     const sup = grid.filter((g) => g.n >= 3); if (sup.length) { const key = (g) => better === -1 ? -g.z : g.z, best = sup.reduce((a, b) => (key(b) > key(a) ? b : a)), worst = sup.reduce((a, b) => (key(b) < key(a) ? b : a));
-      v.summary = 'Best supported: ' + H.MK[SF.x].l.toLowerCase() + ' around ' + fmtV(SF.x, best.X) + ' with ' + H.MK[SF.y].l.toLowerCase() + ' around ' + fmtV(SF.y, best.Y) + ' → ' + fmtV(SF.z, best.z) + '. Worst: ' + fmtV(SF.x, worst.X) + ', ' + fmtV(SF.y, worst.Y) + ' → ' + fmtV(SF.z, worst.z) + '.'; }
-    v.read.textContent = data.length + ' nights. Colour spans the surface’s own range, green better. Bright = many nights behind it; dim = guesswork.';
+      v.takeaway.push(['Best ' + zn + ': ', 'about ' + fmtV(SF.z, best.z) + ', on nights with ' + xn + ' near ' + fmtV(SF.x, best.X) + ' and ' + yn + ' near ' + fmtV(SF.y, best.Y) + '.']);
+      v.takeaway.push(['Worst: ', 'about ' + fmtV(SF.z, worst.z) + ', with ' + xn + ' near ' + fmtV(SF.x, worst.X) + ' and ' + yn + ' near ' + fmtV(SF.y, worst.Y) + '.']); }
+    // each input on its own: the surface averaged over the other input, low quarter against high quarter
+    const side = (pick) => { let a = 0, b = 0; grid.forEach((g) => { if (pick(g)) { a += g.n * g.z; b += g.n; } }); return b > 1 ? a / b : null; };
+    [[SF.x, xn, (g) => g.X <= Rx[0] + (Rx[1] - Rx[0]) * .25, (g) => g.X >= Rx[0] + (Rx[1] - Rx[0]) * .75, Rx], [SF.y, yn, (g) => g.Y <= Ry[0] + (Ry[1] - Ry[0]) * .25, (g) => g.Y >= Ry[0] + (Ry[1] - Ry[0]) * .75, Ry]].forEach(([k, name, lo_, hi_, R_]) => {
+      const a = side(lo_), b = side(hi_); if (a == null || b == null) return; const d = b - a, small = Math.abs(d) < zsd * .2;
+      v.takeaway.push([name.charAt(0).toUpperCase() + name.slice(1) + ' alone: ', 'going from low (' + fmtV(k, R_[0] + (R_[1] - R_[0]) * .125) + ') to high (' + fmtV(k, R_[0] + (R_[1] - R_[0]) * .875) + ') goes with ' + zn + ' ' + fmtDiff(SF.z, d) + (small ? ', a small difference.' : '.')]); });
+    v.legendEl = gradientLegend(H.MK[SF.z].l + ' (height and colour)', fmtV(SF.z, Rz[0]), fmtV(SF.z, Rz[1]), better);
+    v.how = ['The floor is a map of two things: ' + xn + ' runs along one edge, ' + yn + ' along the other (low and high values are printed at the corners).',
+      'For any spot on that map, the height of the sheet is your typical ' + zn + ' on nights with that combination. ' + (better ? 'Higher and greener is ' + (better === -1 ? 'worse' : 'better') + ' here: colour always means good (green) or poor (red).' : ''),
+      'Bright parts of the sheet have many real nights behind them. Dim parts have few, so treat them as guesswork. The white specks are the actual nights.',
+      'Press Top view to read it flat, like a heat map: then just look where it is greenest.'];
+    const hs_ = size / 2; v.top = () => ({ p: new THREE.Vector3(0, 7.2, .01), t: new THREE.Vector3(0, 0, 0) });
+    v.read.textContent = data.length + ' nights. ' + (coarse ? 'Tap' : 'Hover') + ' the sheet to read a spot.';
     v.onPick = (ray) => { const hit = ray.intersectObject(mesh)[0]; if (!hit) return; const p = hit.point, gx = p.x / size + .5, gz = p.z / size + .5, X = Rx[0] + gx * (Rx[1] - Rx[0]), Y = Ry[0] + (1 - gz) * (Ry[1] - Ry[0]);
       let n_ = 0, d_ = 0; data.forEach((r) => { const dx = (r.x - X) / bwx, dy = (r.y - Y) / bwy, w = Math.exp(-.5 * (dx * dx + dy * dy)); n_ += w * r.z; d_ += w; });
       v.read.textContent = H.MK[SF.x].l + ' ' + fmtV(SF.x, X) + ' · ' + H.MK[SF.y].l + ' ' + fmtV(SF.y, Y) + ' → ' + H.MK[SF.z].l + ' ' + fmtV(SF.z, n_ / d_) + '  (about ' + Math.round(d_) + ' similar nights)'; };
@@ -459,23 +501,40 @@
       const lab = label('', 'row'); lab.element.appendChild(Object.assign(document.createElement('span'), { textContent: H.MK[k].l })); lab.position.set(W / 2 + .15, 0, -Dp / 2 + ri * rd + rd / 2); sc.add(lab);
     });
     const geo = new THREE.BoxGeometry(cw * .82, 1, rd * .7); geo.translate(0, .5, 0);
-    const mat = new THREE.MeshBasicMaterial({ transparent: true, opacity: .85 });
+    // opaque, and pushed back slightly so the outline wins: no coincident or re-sorted transparent faces to flicker
+    const mat = new THREE.MeshBasicMaterial({ polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
     const inst = new THREE.InstancedMesh(geo, mat, Math.max(1, cells.length)); const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3();
-    cells.forEach((c, i) => { const hgt = Math.max(.03, Math.abs(c.signed) * .8); p.set(-W / 2 + c.ci * cw + cw / 2, c.signed >= 0 ? 0 : -hgt, -Dp / 2 + c.ri * rd + rd / 2); s.set(1, hgt, 1); m4.compose(p, q, s); inst.setMatrixAt(i, m4);
+    cells.forEach((c, i) => { const hgt = Math.max(.03, Math.abs(c.signed) * .8); p.set(-W / 2 + c.ci * cw + cw / 2, c.signed >= 0 ? .012 : -hgt - .012, -Dp / 2 + c.ri * rd + rd / 2); s.set(1, hgt, 1); m4.compose(p, q, s); inst.setMatrixAt(i, m4);
       const col = c.better ? (c.signed >= 0 ? new THREE.Color(COL.green) : new THREE.Color(COL.red)) : (c.z >= 0 ? new THREE.Color(COL.cyan) : new THREE.Color(COL.violet)); col.multiplyScalar(.35 + .65 * Math.min(1, Math.abs(c.z) / 2)); inst.setColorAt(i, col); });
     if (inst.instanceColor) inst.instanceColor.needsUpdate = true; sc.add(inst);
-    const edges = new THREE.InstancedMesh(geo, new THREE.MeshBasicMaterial({ color: COL.cyan, wireframe: true, transparent: true, opacity: .12 }), Math.max(1, cells.length));
+    const edges = new THREE.InstancedMesh(geo, new THREE.MeshBasicMaterial({ color: COL.cyan, wireframe: true, transparent: true, opacity: .1, depthWrite: false }), Math.max(1, cells.length));
     cells.forEach((c, i) => { inst.getMatrixAt(i, m4); edges.setMatrixAt(i, m4); }); sc.add(edges);
     // base plane, month ticks, trips, events
-    const base = new THREE.Mesh(new THREE.PlaneGeometry(W, Dp), new THREE.MeshBasicMaterial({ color: 0x06212b, transparent: true, opacity: .55, side: THREE.DoubleSide })); base.rotation.x = -Math.PI / 2; sc.add(base);
+    const base = new THREE.Mesh(new THREE.PlaneGeometry(W, Dp), new THREE.MeshBasicMaterial({ color: 0x06212b, transparent: true, opacity: .55, side: THREE.DoubleSide, depthWrite: false })); base.rotation.x = -Math.PI / 2; base.renderOrder = 1; sc.add(base);
     let lastM = ''; cols.forEach((n, ci) => { const tg = new Date((n + 3) * 864e5).toLocaleDateString('en-GB', { month: 'short', timeZone: 'UTC' }); if (tg !== lastM) { const x = -W / 2 + ci * cw; addLine(sc, [[x, 0, -Dp / 2], [x, 0, Dp / 2 + .2]], COL.cyan, .25); sc.add(label(tg.toUpperCase(), 'tick', [x + .25, 0, Dp / 2 + .45])); lastM = tg; } });
     (S.trips || []).forEach((t) => { const a = (H.dayNum(t.start_date) - cols[0]) / 7, b = (H.dayNum(t.end_date) - cols[0]) / 7 + 1 / 7; if (b < 0 || a > cols.length) return; const x0 = -W / 2 + Math.max(0, a) * cw, x1 = -W / 2 + Math.min(cols.length, b) * cw;
-      const tp = new THREE.Mesh(new THREE.PlaneGeometry(Math.max(.05, x1 - x0), Dp), new THREE.MeshBasicMaterial({ color: COL.amber, transparent: true, opacity: .1, side: THREE.DoubleSide, depthWrite: false })); tp.rotation.x = -Math.PI / 2; tp.position.set((x0 + x1) / 2, .01, 0); sc.add(tp); sc.add(label(t.place, 'tick amber', [(x0 + x1) / 2, .05, -Dp / 2 - .3])); });
+      const tp = new THREE.Mesh(new THREE.PlaneGeometry(Math.max(.05, x1 - x0), Dp), new THREE.MeshBasicMaterial({ color: COL.amber, transparent: true, opacity: .1, side: THREE.DoubleSide, depthWrite: false })); tp.rotation.x = -Math.PI / 2; tp.position.set((x0 + x1) / 2, .004, 0); tp.renderOrder = 2; sc.add(tp); sc.add(label(t.place, 'tick amber', [(x0 + x1) / 2, .05, -Dp / 2 - .3])); });
     // scanner sweeping along the weeks
-    const scan = new THREE.Mesh(new THREE.PlaneGeometry(.05, Dp + .4), new THREE.MeshBasicMaterial({ color: COL.cyan, transparent: true, opacity: .8, side: THREE.DoubleSide })); scan.rotation.x = -Math.PI / 2; scan.position.y = .02; sc.add(scan);
+    const scan = new THREE.Mesh(new THREE.PlaneGeometry(.05, Dp + .4), new THREE.MeshBasicMaterial({ color: COL.cyan, transparent: true, opacity: .8, side: THREE.DoubleSide })); scan.rotation.x = -Math.PI / 2; scan.position.y = .006; scan.renderOrder = 3; sc.add(scan);
     const wall = new THREE.Mesh(new THREE.PlaneGeometry(Dp + .4, 2.2), new THREE.MeshBasicMaterial({ color: COL.cyan, transparent: true, opacity: .05, side: THREE.DoubleSide, depthWrite: false })); wall.rotation.y = Math.PI / 2; sc.add(wall);
     const far = (host.clientWidth || 600) < 600 ? 1.9 : 1; v.camera.position.set(W * .12 * far, 6.5 * far, (Dp / 2 + 9) * far); v.controls.target.set(.6, 0, 0);
-    let fly = false, flyT0 = 0; v.toggleFly = () => { fly = !fly; flyT0 = performance.now() / 1000; v.controls.autoRotate = false; return fly; };
+    v.top = () => { const asp = v.camera.aspect || 1.6, t2 = Math.tan(v.camera.fov * Math.PI / 360) * 2, d = Math.max((W + 4) / (t2 * asp), (Dp + 2) / t2); return { p: new THREE.Vector3(.4, d, .01), t: new THREE.Vector3(.4, 0, 0) }; };
+    // best and worst weeks by the recovery measures, and what else stood out in them
+    const OUTK = ['sleep_score', 'recovery_index', 'avg_hrv', 'sleep_rhr', 'total_sleep_min', 'deep_min'], wk = {};
+    cells.forEach((c) => { (wk[c.ci] || (wk[c.ci] = [])).push(c); });
+    const scored = Object.keys(wk).map((ci) => { const o = wk[ci].filter((c) => OUTK.indexOf(c.k) >= 0); return o.length >= 3 ? { ci: +ci, s: mean(o.map((c) => c.signed)), cs: wk[ci] } : null; }).filter(Boolean).sort((a, b) => b.s - a.s);
+    const tripIn = (n) => (S.trips || []).filter((t) => H.dayNum(t.start_date) <= n + 6 && H.dayNum(t.end_date) >= n).map((t) => 'away in ' + t.place);
+    const describe = (w) => { const oc = w.cs.filter((c) => OUTK.indexOf(c.k) >= 0).sort((x, y) => Math.abs(y.z) - Math.abs(x.z)), up = (oc.filter((c) => Math.abs(c.z) >= .8).length ? oc.filter((c) => Math.abs(c.z) >= .8) : oc.slice(0, 2)).map((c) => H.MK[c.k].l + (c.signed >= 0 ? ' better' : ' worse')), other = w.cs.filter((c) => OUTK.indexOf(c.k) < 0 && Math.abs(c.z) >= 1).map((c) => H.MK[c.k].l + (c.z > 0 ? ' high' : ' low')).concat(tripIn(cols[w.ci]));
+      return 'w/c ' + H.fmtShort(cols[w.ci]) + (up.length ? ': ' + up.slice(0, 3).join(', ') : '') + (other.length ? '. That week: ' + other.slice(0, 3).join(', ') : '') + '.'; };
+    v.takeaway = [];
+    if (scored.length >= 6) { v.takeaway.push(['Best week: ', describe(scored[0])], ['Second best: ', describe(scored[1])], ['Worst week: ', describe(scored[scored.length - 1])], ['Second worst: ', describe(scored[scored.length - 2])]); }
+    const lastW = scored.find((w) => w.ci === cols.length - 1) || scored.find((w) => w.ci === cols.length - 2);
+    if (lastW) v.takeaway.push(['Latest full week: ', 'ranks ' + (scored.indexOf(lastW) + 1) + ' of ' + scored.length + ' (1 = best). ' + describe(lastW)]);
+    v.legendEl = (() => { const e = h('div', { class: 'hud-leg' }); [[COL.green, 'Rising green: better week than usual'], [COL.red, 'Sinking red: worse than usual'], [COL.cyan, 'Cyan / violet: higher or lower, neither good nor bad'], [COL.amber, 'Amber band: a trip']].forEach(([c, t]) => e.appendChild(h('div', {}, [h('i', { style: 'background:' + c }), t]))); e.appendChild(h('div', { class: 'note' }, ['Bar height = how unusual the week was. A bar 1 grid row tall is about one standard deviation from your usual.'])); return e; })();
+    v.how = ['Each row is one measure; its name is at the right-hand end of the row.', 'Each column is one week: a year ago on the left, this week on the right. Month names run along the front.',
+      'Every bar compares that week with your usual for that measure. Green bars rise when the week was better than usual; red bars sink below the floor when it was worse. The taller the bar, the more unusual the week.',
+      'Read down a column to see a whole week at once, or along a row to see one measure through the year. Top view turns it into a flat heat map. Hover a bar for its value.'];
+    let fly = false, flyT0 = 0; v.toggleFly = () => { fly = !fly; v._flying = fly; flyT0 = performance.now() / 1000; v.controls.autoRotate = false; if (!fly) v.go('home'); return fly; };
     v.tick = (t) => { const f = ((t * .06) % 1), x = -W / 2 + f * W; scan.position.x = x; wall.position.set(x, 1.1, 0);
       const ci = Math.floor(f * cols.length); if (ci !== v._ci) { v._ci = ci; if (!v._locked) { const here = cells.filter((c) => c.ci === ci); v.read.textContent = 'w/c ' + H.fmtShort(cols[ci]) + '  ' + (here.length ? here.filter((c) => Math.abs(c.z) >= 1).map((c) => H.MK[c.k].l + (c.signed >= 0 ? ' ▲' : ' ▼')).join(' · ') || 'all near normal' : 'no data'); } }
       if (fly) { const ft = (t - flyT0) * .05 % 1, fx = -W / 2 + ft * W; v.camera.position.set(fx - 2.5, 2.2, Dp / 2 + 2.6); v.controls.target.set(fx + 1.5, 0, 0); } };
@@ -499,23 +558,51 @@
     ]));
     const grid = h('div', { class: 'hud-grid' }); p.appendChild(grid);
 
-    // core + directive
-    const coreCard = panel('Readiness core', null, 'span2 tall'); const coreHost = h('div', { class: 'hud-stage' }); coreCard.appendChild(coreHost);
+    // an explained 3D card: title, controls, then the stage with a side panel (what it shows now, legend, how to read)
+    function viewCard(title, cap, cls, ctl, stageCls) {
+      const card = panel(title, null, cls), tools = h('div', { class: 'hud-tools' }); card.querySelector('.hud-ttl').appendChild(tools);
+      if (cap) card.appendChild(h('div', { class: 'hud-cap' }, [cap]));
+      if (ctl) card.appendChild(ctl);
+      const stage = h('div', { class: 'hud-stage ' + (stageCls || '') }), take = h('div', { class: 'hud-take' }), leg = h('div', {}), how = h('details', { class: 'hud-how' });
+      if (!coarse && window.innerWidth >= 900) how.setAttribute('open', '');
+      const sideEl = h('div', { class: 'hud-side' }, [take, leg, how]); card.appendChild(h('div', { class: 'hud-body' }, [stage, sideEl]));
+      return { card, tools, stage, take, leg, how, side: sideEl };
+    }
+    function fill(vc, v) {
+      vc.take.innerHTML = ''; vc.leg.innerHTML = ''; vc.how.innerHTML = '';
+      if (v.takeaway && v.takeaway.length) { vc.take.appendChild(h('div', { class: 'hud-sub first' }, ['What it shows now'])); v.takeaway.forEach(([b, t]) => vc.take.appendChild(h('p', {}, [h('b', {}, [b]), t]))); }
+      if (v.legendEl) vc.leg.appendChild(v.legendEl);
+      if (v.how) { vc.how.appendChild(h('summary', {}, ['How to read this'])); const ol = h('ol', {}); v.how.forEach((t) => ol.appendChild(h('li', {}, [t]))); vc.how.appendChild(ol); }
+    }
+    function tool(vc, text, fn) { const b = h('button', { class: 'hud-btn', type: 'button' }, [text]); b.addEventListener('click', () => fn(b)); vc.tools.appendChild(b); return b; }
+
+    // core
+    const coreC = viewCard('Readiness core', 'How ready your body is today, from last night against your own normal.', 'span2 a-core');
     const parts = h('div', { class: 'hud-parts' }); A.comps.forEach((c) => { const w = clamp(50 + c.z * 16.5, 2, 98);
       parts.appendChild(h('div', { class: 'hud-part' }, [h('span', {}, [c.label]), h('span', { class: 'v' }, [fmtV(c.k, c.v)]), h('span', { class: 'bar' }, [h('i', { style: 'left:' + Math.min(50, w) + '%;width:' + Math.abs(w - 50) + '%;background:' + (c.z >= 0 ? COL.green : COL.red) })]), h('span', { class: 'n' }, ['normal ' + fmtV(c.k, c.mu)])])); });
-    coreCard.appendChild(parts); coreCard.appendChild(h('div', { class: 'hud-foot' }, ['Readiness compares last night with your own previous 30 days: 50 is normal, each 15 points is one standard deviation. HRV counts most, then resting HR, then sleep.']));
-    grid.appendChild(coreCard);
+    coreC.side.insertBefore(parts, coreC.leg); grid.appendChild(coreC.card);
 
-    const dir = panel('Directive · ' + new Date(A.calToday + 'T12:00:00Z').toLocaleDateString('en-GB', { weekday: 'long', timeZone: 'UTC' }), null, 'span2 directive ' + A.level);
+    const dir = panel('Directive · ' + new Date(A.calToday + 'T12:00:00Z').toLocaleDateString('en-GB', { weekday: 'long', timeZone: 'UTC' }), null, 'span2 a-dir directive ' + A.level);
     dir.appendChild(h('div', { class: 'hud-head' }, [A.head]));
-    const ul = h('ul', { class: 'hud-ul' }); A.steps.forEach((s) => ul.appendChild(h('li', {}, [s]))); dir.appendChild(ul);
-    if (A.signals.length) { dir.appendChild(h('div', { class: 'hud-sub' }, ['Signals'])); A.signals.forEach((s) => dir.appendChild(h('div', { class: 'hud-sig ' + s.sev }, [h('b', {}, [s.title]), ' ', s.text]))); }
+    const ul = h('ul', { class: 'hud-ul' }); A.steps.forEach((s_) => ul.appendChild(h('li', {}, [s_]))); dir.appendChild(ul);
+    if (A.signals.length) { dir.appendChild(h('div', { class: 'hud-sub' }, ['Signals'])); A.signals.forEach((s_) => dir.appendChild(h('div', { class: 'hud-sig ' + s_.sev }, [h('b', {}, [s_.title]), ' ', s_.text]))); }
     else dir.appendChild(h('div', { class: 'hud-sig cyan' }, [h('b', {}, ['No anomalies']), ' Every measure from last night is within its usual range.']));
     briefingHost = h('div', { class: 'hud-brief' }); dir.appendChild(briefingHost); paintBriefing();
     grid.appendChild(dir);
 
-    // training balance gauges
-    const tb = panel('Training balance', null, 'span4'); const gs = h('div', { class: 'hud-gauges' });
+    // patterns
+    const pat = panel('Your patterns', null, 'span2 a-pat'); const pl = h('div', { class: 'hud-list' });
+    pat.appendChild(h('div', { class: 'hud-cap' }, ['Things that have reliably gone with better or worse nights in your own history. Green edge = goes with better numbers, red = worse. The bar shows how consistent the difference is.']));
+    if (!A.drivers.length) pl.appendChild(h('div', { class: 'hud-msg' }, ['No clear patterns yet.']));
+    A.drivers.forEach((x) => { const strength = clamp(Math.abs(x.t) / 6, .1, 1);
+      pl.appendChild(h('div', { class: 'hud-row ' + (x.good === true ? 'good' : x.good === false ? 'bad' : '') }, [h('div', { class: 'txt' }, [driverText(x)]), h('div', { class: 'meta' }, [h('span', { class: 'bar' }, [h('i', { style: 'width:' + Math.round(strength * 100) + '%' })]), x.na + ' vs ' + x.nb + ' nights'])])); });
+    A.pending.forEach((pd) => pl.appendChild(h('div', { class: 'hud-row pending' }, [h('div', { class: 'txt' }, ['Collecting: effect of ' + pd.label]), h('div', { class: 'meta' }, [h('span', { class: 'bar' }, [h('i', { style: 'width:' + Math.round(pd.have / pd.need * 100) + '%' })]), pd.have + ' of ' + pd.need + ' days'])])));
+    pat.appendChild(pl); pat.appendChild(h('div', { class: 'hud-foot' }, ['Only differences unlikely to be chance are shown, strongest first. They are associations, not proof of cause: drinking and travel, for example, often happen together.']));
+    grid.appendChild(pat);
+
+    // training balance + shifts, stacked in one column
+    const sideCol = h('div', { class: 'hud-stack a-side' }); grid.appendChild(sideCol);
+    const tb = panel('Training balance', null, ''); const gs = h('div', { class: 'hud-gauges' });
     const gauge = (title, val, sub, frac, color) => { const r = 30, c = 2 * Math.PI * r, f = clamp(frac == null ? 0 : frac, 0, 1);
       return h('div', { class: 'hud-gauge' }, [h('div', { class: 'ring', html: '<svg viewBox="0 0 80 80"><circle cx="40" cy="40" r="' + r + '" class="tr"/><circle cx="40" cy="40" r="' + r + '" class="fg" style="stroke:' + color + ';stroke-dasharray:' + (c * f).toFixed(1) + ' ' + c.toFixed(1) + '"/></svg><b>' + val + '</b>' }), h('div', { class: 'gt' }, [title]), h('div', { class: 'gs' }, [sub])]); };
     gs.appendChild(gauge('Lifts this week', A.lifts7.length + '/3', A.liftedToday ? 'Logged today' : A.nextSlot ? 'Next: ' + LIFT_LABEL[A.nextSlot] : '', A.lifts7.length / 3, A.lifts7.length >= 3 ? COL.green : COL.cyan));
@@ -523,51 +610,42 @@
     gs.appendChild(gauge('Zone 2 runs', String(A.z2runs14.length), A.runs14.length + ' runs in 14 days', A.z2runs14.length / 4, COL.teal));
     gs.appendChild(gauge('Activity feed', A.actGap == null ? '-' : A.actGap + 'd', A.lastAct ? 'Last: ' + H.fmtShort(H.dayNum(A.lastAct)) : 'Nothing synced', A.actGap == null ? 0 : 1 - clamp(A.actGap / 14, 0, 1), A.actGap != null && A.actGap > 10 ? COL.red : COL.green));
     tb.appendChild(gs);
-    tb.appendChild(h('div', { class: 'hud-foot' }, ['Load ratio is training load over the last 7 days against your weekly average over 28; 0.8 to 1.3 is the usual safe band. It counts Garmin and Strava activities only, not lifting.' + (A.actGap != null && A.actGap > 10 ? ' No activity has arrived since ' + H.fmtDay(A.lastAct) + ', so load and runs read low until the Garmin sync catches up.' : '')]));
-    grid.appendChild(tb);
-
-    // patterns
-    const pat = panel('Your patterns', null, 'span2'); const pl = h('div', { class: 'hud-list' });
-    if (!A.drivers.length) pl.appendChild(h('div', { class: 'hud-msg' }, ['No clear patterns yet.']));
-    A.drivers.forEach((x) => { const strength = clamp(Math.abs(x.t) / 6, .1, 1);
-      pl.appendChild(h('div', { class: 'hud-row ' + (x.good === true ? 'good' : x.good === false ? 'bad' : '') }, [h('div', { class: 'txt' }, [driverText(x)]), h('div', { class: 'meta' }, [h('span', { class: 'bar' }, [h('i', { style: 'width:' + Math.round(strength * 100) + '%' })]), x.na + ' vs ' + x.nb + ' nights'])])); });
-    A.pending.forEach((pd) => pl.appendChild(h('div', { class: 'hud-row pending' }, [h('div', { class: 'txt' }, ['Collecting: effect of ' + pd.label]), h('div', { class: 'meta' }, [h('span', { class: 'bar' }, [h('i', { style: 'width:' + Math.round(pd.have / pd.need * 100) + '%' })]), pd.have + ' of ' + pd.need + ' days'])])));
-    pat.appendChild(pl); pat.appendChild(h('div', { class: 'hud-foot' }, ['Only differences that are unlikely to be chance (t at least 2) are shown, strongest first. These are associations in your own data, not proof of cause: drinking and travel, for example, often happen together.']));
-    grid.appendChild(pat);
-
-    const sh = panel('What has shifted', null, 'span2'); const sl = h('div', { class: 'hud-list' });
-    if (!A.shifts.length) sl.appendChild(h('div', { class: 'hud-msg' }, ['Nothing has moved clearly in the last 4 weeks compared with the 4 before.']));
-    A.shifts.forEach((s) => sl.appendChild(h('div', { class: 'hud-row ' + (s.good === true ? 'good' : s.good === false ? 'bad' : '') }, [h('div', { class: 'txt' }, [H.MK[s.k].l + ': ' + fmtV(s.k, s.ma) + ' over the last 4 weeks, ' + fmtDiff(s.k, s.diff) + ' on the 4 before.']), h('div', { class: 'meta' }, [h('span', { class: 'bar' }, [h('i', { style: 'width:' + Math.round(clamp(Math.abs(s.t) / 6, .1, 1) * 100) + '%' })])])])));
-    sh.appendChild(sl); grid.appendChild(sh);
+    tb.appendChild(h('div', { class: 'hud-foot' }, ['Lifts: sessions logged in Lift in the last 7 days, target 3. Load ratio: training load in the last 7 days against your weekly average over 28; 0.8 to 1.3 is the usual safe band (Garmin and Strava only, not lifting). Zone 2 runs: runs in the last 14 days averaging 122 to 148 bpm. Activity feed: days since the last Garmin or Strava activity arrived.' + (A.actGap != null && A.actGap > 10 ? ' Nothing has arrived since ' + H.fmtDay(A.lastAct) + ', so load and runs read low until the Garmin sync catches up.' : '')]));
+    sideCol.appendChild(tb);
+    const sh = panel('What has shifted', null, ''); const sl = h('div', { class: 'hud-list' });
+    sh.appendChild(h('div', { class: 'hud-cap' }, ['Measures whose last 4 weeks clearly differ from the 4 weeks before.']));
+    if (!A.shifts.length) sl.appendChild(h('div', { class: 'hud-msg' }, ['Nothing has moved clearly.']));
+    A.shifts.forEach((s_) => sl.appendChild(h('div', { class: 'hud-row ' + (s_.good === true ? 'good' : s_.good === false ? 'bad' : '') }, [h('div', { class: 'txt' }, [H.MK[s_.k].l + ': ' + fmtV(s_.k, s_.ma) + ' over the last 4 weeks, ' + fmtDiff(s_.k, s_.diff) + ' on the 4 before.']), h('div', { class: 'meta' }, [h('span', { class: 'bar' }, [h('i', { style: 'width:' + Math.round(clamp(Math.abs(s_.t) / 6, .1, 1) * 100) + '%' })])])])));
+    sh.appendChild(sl); sideCol.appendChild(sh);
 
     // 3D views
-    const cloud = panel('Day cloud', null, 'span4'); const cctl = h('div', { class: 'hud-ctl' });
-    [['x', 'X'], ['y', 'Height'], ['z', 'Depth'], ['c', 'Colour']].forEach(([a, t]) => cctl.appendChild(metricSelect(CLOUD_KEYS, CL[a], (val) => { CL[a] = val; redraw('cloud'); }, t)));
+    const cctl = h('div', { class: 'hud-ctl' });
+    [['x', 'Left-right'], ['y', 'Height'], ['z', 'Front-back'], ['c', 'Colour']].forEach(([a_, t]) => cctl.appendChild(metricSelect(CLOUD_KEYS, CL[a_], (val) => { CL[a_] = val; redraw('cloud'); }, t)));
     const rsel = h('select', { class: 'hud-sel', 'aria-label': 'Range' }); [[90, '3 months'], [365, '1 year'], [0, 'All']].forEach(([d, t]) => { const o = h('option', { value: d }, [t]); if (CL.range === d) o.selected = true; rsel.appendChild(o); });
     rsel.addEventListener('change', () => { CL.range = +rsel.value; redraw('cloud'); }); cctl.appendChild(h('label', { class: 'hud-pick' }, [h('span', {}, ['Range']), rsel]));
-    cloud.appendChild(cctl); const cloudHost = h('div', { class: 'hud-stage wide' }); cloud.appendChild(cloudHost);
-    cloud.appendChild(h('div', { class: 'hud-foot' }, ['Each point is a day. The bright trail is the last two weeks; the ring is the latest day. Clusters show which combinations go with your best and worst days.'])); grid.appendChild(cloud);
+    const cloudC = viewCard('Day cloud', 'What your good days have in common: every day placed by three measures and coloured by a fourth.', 'span4 a-cloud', cctl, 'wide'); grid.appendChild(cloudC.card);
 
-    const surf = panel('Response surface', null, 'span4'); const sctl = h('div', { class: 'hud-ctl' });
+    const sctl = h('div', { class: 'hud-ctl' });
     sctl.appendChild(metricSelect(Object.keys(SURF_IN), SF.x, (val) => { SF.x = val; redraw('surf'); }, 'Input 1')); sctl.appendChild(metricSelect(Object.keys(SURF_IN), SF.y, (val) => { SF.y = val; redraw('surf'); }, 'Input 2')); sctl.appendChild(metricSelect(SURF_OUT, SF.z, (val) => { SF.z = val; redraw('surf'); }, 'Outcome'));
-    surf.appendChild(sctl); const surfHost = h('div', { class: 'hud-stage wide' }); surf.appendChild(surfHost); const surfSum = h('div', { class: 'hud-msg' }); surf.appendChild(surfSum);
-    surf.appendChild(h('div', { class: 'hud-foot' }, ['The surface is a smoothed average of your own nights: for any mix of the two inputs, the height is what the outcome has typically been. Day measures (like load or pints) are matched with the night after. It describes your history; it cannot separate cause from coincidence.'])); grid.appendChild(surf);
+    const surfC = viewCard('Response surface', 'How two things you do together line up with one result that night.', 'span4 a-surf', sctl, 'wide'); grid.appendChild(surfC.card);
 
-    const ter = panel('Timeline terrain', h('button', { class: 'hud-btn', type: 'button' }, ['Fly along']), 'span4'); const terHost = h('div', { class: 'hud-stage wide tallish' }); ter.appendChild(terHost);
-    ter.appendChild(h('div', { class: 'hud-foot' }, ['Last 52 weeks. Each bar is a week’s average against your whole history: green up is better than usual, red down is worse. Cyan and violet are neutral measures (higher or lower). Amber bands are trips.'])); grid.appendChild(ter);
+    const terC = viewCard('Year at a glance', 'Every measure, week by week for a year, against your usual.', 'span4 a-ter', null, 'wide tallish'); grid.appendChild(terC.card);
 
-    const hosts = { core: coreHost, cloud: cloudHost, surf: surfHost, ter: terHost }, fns = { core: viewCore, cloud: viewCloud, surf: viewSurface, ter: viewTerrain };
+    const cards = { core: coreC, cloud: cloudC, surf: surfC, ter: terC }, fns = { core: viewCore, cloud: viewCloud, surf: viewSurface, ter: viewTerrain };
     function draw(k) {
-      const before = views.length; fns[k](hosts[k], A); const v = views[views.length - 1]; if (views.length === before) return; v.kind = k;
-      if (k === 'surf') surfSum.textContent = v.summary || '';
-      if (k === 'ter') { const btn = ter.querySelector('.hud-ttl .hud-btn'); btn.onclick = () => { btn.textContent = v.toggleFly() ? 'Stop' : 'Fly along'; }; }
+      const vc = cards[k], before = views.length; fns[k](vc.stage, A); const v = views[views.length - 1]; if (views.length === before) return; v.kind = k;
+      v.home = { p: v.camera.position.clone(), t: v.controls.target.clone() }; fill(vc, v);
+      vc.tools.innerHTML = '';
+      if (v.top) { tool(vc, 'Top view', (b) => { const on = b.classList.toggle('on'); v.go(on ? 'top' : 'home'); }); }
+      if (k === 'ter') tool(vc, 'Fly along', (b) => { b.textContent = v.toggleFly() ? 'Stop' : 'Fly along'; });
+      tool(vc, 'Reset', () => { vc.tools.querySelectorAll('.on').forEach((x) => x.classList.remove('on')); if (v.toggleFly && v._flying) v.toggleFly(); v.go('home'); });
     }
     function redraw(k) { const i = views.findIndex((v) => v.kind === k); if (i >= 0) { const v = views.splice(i, 1)[0]; v.io.disconnect(); v.dispose(); } draw(k); }
-    [coreHost, cloudHost, surfHost, terHost].forEach((x) => { x.innerHTML = '<div class="hud-scan">Initialising 3D…</div>'; });
+    Object.keys(cards).forEach((k) => { cards[k].stage.innerHTML = '<div class="hud-scan">Initialising 3D…</div>'; });
     loadThree().then(() => {
-      if (cur !== A) return; ['core', 'cloud', 'surf', 'ter'].forEach((k) => { try { draw(k); } catch (e) { hosts[k].innerHTML = '<div class="hud-msg warn">3D view failed: ' + String(e.message || e).replace(/[<>&]/g, '') + '</div>'; } });
+      if (cur !== A) return; Object.keys(cards).forEach((k) => { try { draw(k); } catch (e) { cards[k].stage.innerHTML = '<div class="hud-msg warn">3D view failed: ' + String(e.message || e).replace(/[<>&]/g, '') + '</div>'; } });
       if (!looping) { looping = true; loop(); }
-    }, (e) => { Object.keys(hosts).forEach((k) => { hosts[k].innerHTML = '<div class="hud-msg warn">Could not load the 3D engine. Check your connection.</div>'; }); });
+    }, () => { Object.keys(cards).forEach((k) => { cards[k].stage.innerHTML = '<div class="hud-msg warn">Could not load the 3D engine. Check your connection.</div>'; }); });
     loadBriefing(A, false);
   }
 

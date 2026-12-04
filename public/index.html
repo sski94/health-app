@@ -214,6 +214,7 @@ svg.hm text.ev { fill: var(--ink-soft); paint-order: stroke; stroke: var(--surfa
   #tabs button:hover { background: var(--fill); }
   #tabs button.on { background: var(--fill); color: var(--ink); }
   .page { max-width: 1400px; padding: 22px 28px 0; }
+
   .head h1 { font-size: 24px; }
   .scores { grid-template-columns: repeat(3, 1fr); }
   .grid { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); }
@@ -225,6 +226,14 @@ svg.hm text.ev { fill: var(--ink-soft); paint-order: stroke; stroke: var(--surfa
   .stats.s3 { grid-template-columns: repeat(3, 1fr); }
   .chartcard { margin-bottom: 0; }
   .cols > .card, .cols > div > .card { margin-bottom: 10px; }
+}
+@media (min-width: 1900px) {
+  .page { max-width: 2600px; }
+  .cols.side { grid-template-columns: minmax(0, 2.4fr) minmax(380px, 1fr); }
+}
+@media (min-width: 2800px) {
+  .page { max-width: 3600px; }
+  .grid { grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); }
 }
 
 /* ================= Command (HUD) ================= */
@@ -309,13 +318,61 @@ body.hudmode #brand { color: #4fe3ff; }
 .hud-pick { display: flex; align-items: center; gap: 6px; font-size: 9.5px; letter-spacing: .14em; text-transform: uppercase; color: var(--dim); flex: 1 1 150px; min-width: 0; }
 .hud-sel { background: rgba(2,10,14,.8); color: var(--ink); border: 1px solid var(--cd); border-radius: 2px; padding: 5px 8px; font: 400 12px var(--font-num); min-width: 0; flex: 1; }
 @media (max-width: 899px) { .hud-sel { font-size: 16px; } .hud-part { grid-template-columns: 78px 66px minmax(0, 1fr); } .hud-part .n { display: none; } }
+/* explainers */
+.hud-card { container-type: inline-size; }
+.hud-cap { font: 400 12.5px/1.45 var(--font); color: var(--soft); margin: -2px 0 9px; }
+.hud-tools { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.hud-btn.on { background: rgba(79,227,255,.22); color: #fff; }
+.hud-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.hud-side { min-width: 0; }
+.hud-take p { font: 400 13px/1.45 var(--font); margin: 0 0 7px; color: var(--ink); }
+.hud-take b { font-weight: 600; color: var(--c); }
+.hud-sub.first { border-top: 0; padding-top: 0; margin-top: 2px; }
+.hud-how { margin-top: 10px; border-top: 1px dashed var(--cd); padding-top: 8px; }
+.hud-how summary { cursor: pointer; font-size: 9.5px; letter-spacing: .2em; text-transform: uppercase; color: var(--c); list-style: none; }
+.hud-how summary::before { content: '?  '; display: inline-grid; place-items: center; width: 15px; height: 15px; border: 1px solid var(--c); border-radius: 50%; font-size: 9px; letter-spacing: 0; margin-right: 6px; }
+.hud-how summary::-webkit-details-marker { display: none; }
+.hud-how ol { margin: 8px 0 0; padding-left: 18px; font: 400 12.5px/1.5 var(--font); color: var(--soft); }
+.hud-how li { margin: 0 0 6px; } .hud-how li::marker { color: var(--c); font-family: var(--font-num); }
+.hud-leg { margin-top: 8px; font: 400 11.5px/1.4 var(--font); color: var(--soft); }
+.hud-leg .gt { font: 500 9.5px var(--font-num); letter-spacing: .14em; text-transform: uppercase; color: var(--soft); margin-bottom: 5px; }
+.hud-leg .grad { height: 8px; border-radius: 2px; box-shadow: 0 0 10px rgba(79,227,255,.15); }
+.hud-leg .ends { display: flex; justify-content: space-between; font: 400 10.5px var(--font-num); color: var(--dim); margin-top: 3px; }
+.hud-leg > div > i { display: inline-block; width: 12px; height: 12px; border-radius: 2px; margin-right: 7px; vertical-align: -2px; }
+.hud-leg .note { color: var(--dim); margin-top: 6px; font-size: 11px; }
+.hud-stack { display: grid; gap: 12px; min-width: 0; align-content: start; }
+.a-core .hud-side .hud-parts { margin-top: 0; }
+/* explainer beside the graph whenever the card is wide enough */
+@container (min-width: 840px) { .hud-body { grid-template-columns: minmax(0, 1fr) 300px; } }
+@container (min-width: 1100px) { .hud-body { grid-template-columns: minmax(0, 1fr) 340px; } }
+@container (min-width: 1700px) { .hud-body { grid-template-columns: minmax(0, 1fr) 380px; } }
+
+/* desktop */
 @media (min-width: 900px) {
   .hud-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-  .hud-card.span2 { grid-column: span 2; } .hud-card.span4 { grid-column: span 4; }
-  .hud-stage { height: 360px; } .hud-stage.wide { height: 460px; } .hud-stage.tallish { height: 480px; }
+  .hud-grid > .span2 { grid-column: span 2; } .hud-grid > .span4 { grid-column: span 4; }
+  .hud-stack.a-side { grid-column: span 2; }
+  .hud-stage { height: 360px; } .hud-stage.wide { height: 460px; } .hud-stage.tallish { height: 500px; }
   .hud-gauges { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
-@media (min-width: 1300px) { .hud-card.span4.half { grid-column: span 2; } }
+/* wide screens: fill the width; ultrawide (3840x1440 and the like): two rows that fill the screen */
+@media (min-width: 1900px) {
+  #p-command { max-width: none; padding-left: 24px; padding-right: 24px; }
+}
+@media (min-width: 1900px) and (min-aspect-ratio: 2/1) {
+  .hud-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); grid-template-areas: "core dir pat side" "cloud surf ter ter"; }
+  #p-command .a-core { grid-area: core; } #p-command .a-dir { grid-area: dir; } #p-command .a-pat { grid-area: pat; } #p-command .a-side { grid-area: side; }
+  #p-command .a-cloud { grid-area: cloud; } #p-command .a-surf { grid-area: surf; } #p-command .a-ter { grid-area: ter; }
+  .hud-gauges { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .hud-grid { grid-template-rows: auto auto; }
+  #p-command .a-core .hud-stage { height: 330px; }
+  .hud-stage.wide, .hud-stage.tallish { height: max(420px, calc(100vh - 690px)); }
+  #p-command .a-dir, #p-command .a-pat, #p-command .a-core, #p-command .a-side { height: 480px; max-height: 480px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--cd) transparent; }
+  #p-command .a-side .hud-card { overflow: visible; }
+  #p-command .a-side { overflow-y: auto; padding-right: 2px; }
+}
+@media (min-width: 2400px) and (min-aspect-ratio: 2/1) { .hud-gauges { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+@media (min-width: 3000px) and (min-aspect-ratio: 2/1) { #p-command .a-core .hud-body { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); } }
 </style>
 </head>
 <body>
@@ -581,7 +638,7 @@ body.hudmode #brand { color: #4fe3ff; }
   function niceTicks(lo, hi, n) { var span = hi - lo || 1, step = Math.pow(10, Math.floor(Math.log10(span / n))), err = span / n / step; step *= err >= 7 ? 10 : err >= 3 ? 5 : err >= 1.5 ? 2 : 1; var t = [], v = Math.ceil(lo / step) * step; for (; v <= hi + 1e-9; v += step) t.push(+v.toFixed(6)); return t; }
   /* cfg: {h,series:[{pts,color,width,dots,fill,opacity}],xFmt,yFmt,xMin,xMax,yMin,yMax,xTicks,bands:[{from,to,color,op}],markers:[{x,label}],readout} */
   // When the phone is sideways the screen is short: keep a chart small enough to see whole above the tab bar.
-  function fitH(h_) { var vh = window.innerHeight, vw = window.innerWidth; if (vw > vh && vh < 600) return Math.max(140, Math.min(h_, vh - 140)); return h_; }
+  function fitH(h_) { var vh = window.innerHeight, vw = window.innerWidth; if (vw > vh && vh < 600) return Math.max(140, Math.min(h_, vh - 140)); if (vw >= 1900) return Math.round(h_ * Math.max(1, Math.min(2.4, vh / 560))); return h_; }
   function lineChart(host, cfg) {
     var hasR = cfg.series.some(function (s) { return s.axis2 && s.pts.some(function (p) { return p[1] != null; }); }) || !!cfg.ruler;
     var W = host.clientWidth || 340, H = fitH(cfg.h || 180), P = { l: 38, r: hasR ? 46 : 8, t: cfg.markers && cfg.markers.length ? 10 + 11 * Math.min(4, cfg.markers.length) : 8, b: 20 };
