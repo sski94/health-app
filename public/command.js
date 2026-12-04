@@ -298,7 +298,7 @@
     const ease = (k) => (k < .5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2);
     v.animate = (ms, fn, done) => { v.anims.push({ t0: performance.now(), ms: Math.max(1, ms), fn, done }); };
     v.fly = (pos, tgt, ms) => { controls.autoRotate = false; const p0 = camera.position.clone(), t0 = controls.target.clone(), p1 = new THREE.Vector3(...pos), t1 = new THREE.Vector3(...tgt); v.anims = v.anims.filter((a) => !a.cam); const a = { t0: performance.now(), ms: ms || 1200, cam: true, fn: (k) => { camera.position.lerpVectors(p0, p1, k); controls.target.lerpVectors(t0, t1, k); } }; v.anims.push(a); };
-    v.runAnims = () => { if (!v.anims.length) return; const now = performance.now(); v.anims = v.anims.filter((a) => { const k = Math.min(1, (now - a.t0) / a.ms); a.fn(ease(k)); if (k >= 1) { if (a.done) a.done(); return false; } return true; }); };
+    v.runAnims = () => { if (!v.anims.length) return; const now = performance.now(), cur = v.anims, fin = []; v.anims = []; cur.forEach((a) => { const k = Math.min(1, (now - a.t0) / a.ms); a.fn(ease(k)); if (k >= 1) fin.push(a); else v.anims.push(a); }); fin.forEach((a) => { if (a.done) a.done(); }); };
     v.go = (name) => { const pr = name === 'top' && v.top ? v.top() : v.home; if (!pr) return; controls.autoRotate = false; camera.position.copy(pr.p); controls.target.copy(pr.t); camera.updateProjectionMatrix(); controls.update(); };
     v.resize = () => { const w = W(), hh = Hh(); renderer.setSize(w, hh); labels.setSize(w, hh); camera.aspect = w / hh; camera.updateProjectionMatrix(); };
     v.dispose = () => { v.alive = false; controls.dispose(); scene.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) [].concat(o.material).forEach((m) => { if (m.map) m.map.dispose(); m.dispose(); }); }); renderer.dispose(); renderer.forceContextLoss && renderer.forceContextLoss(); };
@@ -419,20 +419,32 @@
 
     // ---- walkthrough
     const hrv = A.comps.find((c) => c.k === 'avg_hrv');
+    v.focusSlider = (k) => { Object.keys(sl).forEach((q) => sl[q].classList.toggle('focus', q === k)); };
+    v.tourEnd = () => { v.focusSlider(null); A.comps.forEach((c) => { state[c.k] = c.v; sl[c.k].set(c.v); }); if (A.comps.length) recompute(); v.pulse(-1); };
+    const pct = (w) => Math.round(w * 100);
+    const dirText = (c) => { const z = (c.v - c.mu) / c.sg; if (Math.abs(z) < .15) return 'That is about normal, so the score will barely move.'; const up = z * c.dir > 0; return (c.dir < 0 ? 'For this one, lower is better. ' : '') + (c.v > c.mu ? 'It was higher than normal' : 'It was lower than normal') + ', so the score will go ' + (up ? 'up.' : 'down.'); };
     v.tour = () => {
-      const st = [];
-      st.push({ say: 'This is your readiness core. It sums up how last night compares with your own normal, so you can decide how hard to train today.', go: () => { v.freeze(false); v.fly([0, 1.2, 7.2], [0, 0, 0], 1200); } });
-      st.push({ say: 'The big number in the middle is readiness. Today it is ' + (r0 == null ? 'not available' : r0) + '. Fifty means a completely normal night for you. Above sixty is a good night. Below forty is a poor one.', go: () => { v.fly([0, .3, 4.4], [0, 0, 0], 1400); } });
-      st.push({ say: 'The rings show four scores out of one hundred. A full circle would be one hundred.', go: () => { v.freeze(true); v.fly([0, 6.5, 2.4], [0, 0, 0], 1500); } });
-      defs.forEach(([k, name, val], i) => { if (!num(val)) return; st.push({ say: ['The inner ring is readiness, at ' + Math.round(val) + '.', 'Next is your Ultrahuman sleep score, ' + Math.round(val) + '.', 'Then recovery, ' + Math.round(val) + '.', 'The outer ring is movement, ' + Math.round(val) + '.'][i], go: () => v.pulse(i) }); });
-      st.push({ say: 'Readiness is built from four measures, each compared with your last thirty days. Heart rate variability counts for forty percent, resting heart rate thirty, and sleep time and sleep score fifteen each.', go: () => { v.pulse(-1); v.freeze(false); v.fly([0, 1.2, 7.2], [0, 0, 0], 1200); } });
+      const st = [], order = A.comps.slice().sort((x, y) => y.w - x.w);
+      st.push({ say: 'Readiness combines four measures from last night, each compared with your own last thirty days. Let’s build today’s score one measure at a time.',
+        go: () => { v.freeze(false); v.pulse(-1); v.focusSlider(null); A.comps.forEach((c) => v.setInput(c.k, c.v)); v.fly([0, 1.2, 7.2], [0, 0, 0], 1200); }, min: 4000 });
+      st.push({ say: 'First, imagine every measure was exactly your normal. Then readiness would be fifty, right in the middle. Watch the number reset.',
+        go: () => { v.fly([0, .4, 4.6], [0, 0, 0], 1400); }, after: (next) => { let left = order.length; order.forEach((c) => v.animInput(c.k, c.mu, 1800, () => { if (--left === 0) next(); })); }, min: 4000 });
+      order.forEach((c, i) => {
+        st.push({ say: () => (i ? 'Readiness is now ' + v.cur + '. ' : 'Readiness is now ' + v.cur + '. ') + (i ? 'Next, ' : 'First, ') + lowerFirst(c.label) + ', which counts for ' + pct(c.w) + ' percent. Your normal is ' + say(c.k, c.mu) + ', and last night it was ' + say(c.k, c.v) + '. ' + dirText(c) + ' Watch the slider and the score.',
+          go: () => { v.focusSlider(c.k); order.forEach((q, j) => { if (j < i) v.setInput(q.k, q.v); else if (j > i) v.setInput(q.k, q.mu); }); v.setInput(c.k, c.mu); },
+          after: (next) => setTimeout(() => v.animInput(c.k, c.v, 3200, next), 2500), min: 7000 });
+      });
+      st.push({ say: () => 'With all four set to last night, readiness is ' + v.cur + ', today’s score. ' + (levelOf(v.cur) === 'go' ? 'Sixty or more is a green light for a normal or harder session.' : levelOf(v.cur) === 'steady' ? 'Between forty and sixty means train, but hold the intensity steady.' : 'Below forty suggests a recovery day.'),
+        go: () => { v.focusSlider(null); }, min: 4500 });
+      st.push({ say: 'The coloured rings show this score and three others out of one hundred. A full circle would be one hundred.', go: () => { v.freeze(true); v.fly([0, 6.5, 2.4], [0, 0, 0], 1600); }, min: 4000 });
+      defs.forEach(([k, name, val], i) => { if (!num(val)) return; st.push({ say: ['The inner ring is readiness, ' + Math.round(val) + '.', 'Next out is your Ultrahuman sleep score, ' + Math.round(val) + '.', 'Then recovery, ' + Math.round(val) + '.', 'The outer ring is movement, ' + Math.round(val) + '.'][i], go: () => v.pulse(i), min: 2600 }); });
       if (hrv) {
         const low = Math.round(hrv.mu - 2 * hrv.sg), high = Math.round(hrv.mu + 1.5 * hrv.sg);
-        st.push({ say: 'Last night your HRV was ' + say('avg_hrv', hrv.v) + ', against a normal of ' + say('avg_hrv', hrv.mu) + '. Watch what happens to readiness if HRV drops to ' + low + '.', go: () => {}, after: (next) => v.animInput('avg_hrv', low, 3000, next), min: 3400 });
-        st.push({ say: () => 'Readiness falls to ' + v.cur + ', which would mean ' + (levelOf(v.cur) === 'recover' ? 'a recovery day.' : 'holding back today.') + ' Now watch it rise as HRV goes up to ' + high + '.', after: (next) => v.animInput('avg_hrv', high, 3000, next), min: 3400 });
-        st.push({ say: () => 'With HRV at ' + high + ', readiness reaches ' + v.cur + '. That is how much one good or bad night of HRV can move it. Now back to last night.', after: (next) => v.animInput('avg_hrv', hrv.v, 1600, next) });
+        st.push({ say: 'One last experiment. HRV moves readiness most. Watch what happens if it drops to ' + low + '.', go: () => { v.pulse(-1); v.freeze(false); v.fly([0, 1.2, 7.2], [0, 0, 0], 1200); v.focusSlider('avg_hrv'); }, after: (next) => v.animInput('avg_hrv', low, 3200, next), min: 4500 });
+        st.push({ say: () => 'Readiness falls to ' + v.cur + '. Now up to ' + high + '.', after: (next) => v.animInput('avg_hrv', high, 3200, next), min: 4000 });
+        st.push({ say: () => 'Now it reaches ' + v.cur + '. That is how much one night of HRV can move the score. Back to last night.', after: (next) => v.animInput('avg_hrv', hrv.v, 1600, next) });
       }
-      st.push({ say: 'Use the sliders in the Try it panel to change any of the four measures yourself, and see how the score and the rings respond.' });
+      st.push({ say: 'Use the sliders in the Try it panel to change any of the four measures yourself.', go: () => v.focusSlider(null) });
       return st;
     };
   }
@@ -454,12 +466,12 @@
     const colr0 = colr.slice();
     const pts = new THREE.Points(g, new THREE.PointsMaterial({ size: .13, vertexColors: true, map: dotTexture(), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending })); sc.add(pts);
     // drop lines to the floor for the last 14 days, and a trail joining them
-    const recent = data.filter((r) => H.dayNum(r.d) > lastN - 14), trail = [];
-    recent.forEach((r) => { const p = [map(CL.x, r[CL.x]), map(CL.y, r[CL.y]), map(CL.z, r[CL.z])]; trail.push(p); addLine(sc, [p, [p[0], -1.5, p[2]]], COL.cyan, .18); });
-    if (trail.length > 1) addLine(sc, trail, COL.cyan, .55);
+    const recent = data.filter((r) => H.dayNum(r.d) > lastN - 14), trail = [], extras = new THREE.Group(); sc.add(extras);
+    recent.forEach((r) => { const p = [map(CL.x, r[CL.x]), map(CL.y, r[CL.y]), map(CL.z, r[CL.z])]; trail.push(p); addLine(extras, [p, [p[0], -1.5, p[2]]], COL.cyan, .18); });
+    if (trail.length > 1) addLine(extras, trail, COL.cyan, .55);
     const last = data[data.length - 1], lp = [map(CL.x, last[CL.x]), map(CL.y, last[CL.y]), map(CL.z, last[CL.z])];
-    const halo = new THREE.Mesh(new THREE.RingGeometry(.16, .2, 32), new THREE.MeshBasicMaterial({ color: COL.ink, side: THREE.DoubleSide, transparent: true })); halo.position.set(...lp); sc.add(halo);
-    const tl = label('LATEST ' + H.fmtShort(H.dayNum(last.d)), 'small hot'); tl.position.set(lp[0], lp[1] + .28, lp[2]); sc.add(tl);
+    const halo = new THREE.Mesh(new THREE.RingGeometry(.16, .2, 32), new THREE.MeshBasicMaterial({ color: COL.ink, side: THREE.DoubleSide, transparent: true })); halo.position.set(...lp); extras.add(halo);
+    const tl = label('LATEST ' + H.fmtShort(H.dayNum(last.d)), 'small hot'); tl.position.set(lp[0], lp[1] + .28, lp[2]); extras.add(tl);
     // axes box
     const b = 1.5, axL = [[[-b, -b, -b], [b, -b, -b]], [[-b, -b, -b], [-b, b, -b]], [[-b, -b, -b], [-b, -b, b]]].map((s_) => addLine(sc, s_, COL.cyan, .7));
     const ax = (k, p0, p1, pl) => { sc.add(label(H.MK[k].l, 'axis', pl)); sc.add(label(fmtV(k, R[k][0]), 'tick', p0)); sc.add(label(fmtV(k, R[k][1]), 'tick', p1)); };
@@ -487,7 +499,9 @@
     // ---- interactive: filter by colour group, flatten to a 2D view, pulse an axis
     const grp = data.map((r) => (top.indexOf(r) >= 0 ? 1 : bot.indexOf(r) >= 0 ? -1 : 0));
     let filt = 'all';
-    v.setFilter = (mode) => { filt = mode; const ca = g.attributes.color; for (let i = 0; i < n; i++) { const keep = mode === 'all' || (mode === 'best' && grp[i] === 1) || (mode === 'worst' && grp[i] === -1) || (mode === 'split' && grp[i] !== 0); const f = keep ? 1 : .06; ca.array[i * 3] = colr0[i * 3] * f; ca.array[i * 3 + 1] = colr0[i * 3 + 1] * f; ca.array[i * 3 + 2] = colr0[i * 3 + 2] * f; } ca.needsUpdate = true; if (v.fchips) v.fchips.select(mode); };
+    const visF = new Float32Array(n).fill(1);
+    const paint = () => { const ca = g.attributes.color; for (let i = 0; i < n; i++) { const keep = filt === 'all' || (filt === 'best' && grp[i] === 1) || (filt === 'worst' && grp[i] === -1) || (filt === 'split' && grp[i] !== 0); const f = (keep ? 1 : .06) * visF[i]; ca.array[i * 3] = colr0[i * 3] * f; ca.array[i * 3 + 1] = colr0[i * 3 + 1] * f; ca.array[i * 3 + 2] = colr0[i * 3 + 2] * f; } ca.needsUpdate = true; };
+    v.setFilter = (mode) => { filt = mode; paint(); if (v.fchips) v.fchips.select(mode); };
     const LOOK = { iso: [[3.3, 2.3, 3.9], [0, 0, 0]], front: [[0, 0, 5.6], [0, 0, 0]], side: [[5.6, 0, 0], [0, 0, 0]], top: [[0, 5.6, .01], [0, 0, 0]] };
     v.look = (w) => { v.fly(LOOK[w][0], LOOK[w][1], 1300); if (v.lchips) v.lchips.select(w); };
     let hlAx = -1, hlT = 0; v.pulseAxis = (i) => { hlAx = i; hlT = performance.now() / 1000; };
@@ -497,18 +511,54 @@
     v.lchips = chips([['iso', '3D'], ['front', nx + ' × ' + ny], ['side', nz + ' × ' + ny], ['top', nx + ' × ' + nz]], (w) => v.look(w), 'iso');
     v.tryEl = h('div', { class: 'hud-try' }, [h('div', { class: 'hud-sub first' }, ['Try it']), h('p', { class: 'hint' }, ['Show only some days, or look straight along one axis to flatten the cloud into an ordinary 2D chart of the other two.']), h('div', { class: 'st' }, ['Show']), v.fchips, h('div', { class: 'st' }, ['Look along (flat view)']), v.lchips]);
     const lookFor = (k) => (k === CL.z ? 'side' : 'front');
+    // ---- lesson: build the chart from one day, then a few, then the year
+    const L = new THREE.Group(); L.visible = false; sc.add(L);
+    const dBall = new THREE.Mesh(new THREE.SphereGeometry(.075, 24, 14), new THREE.MeshBasicMaterial({ color: '#ffffff' })), dGlow = new THREE.Sprite(new THREE.SpriteMaterial({ map: dotTexture(), color: '#ffffff', transparent: true, depthWrite: false, blending: THREE.AdditiveBlending })); dGlow.scale.set(.55, .55, 1); L.add(dBall, dGlow);
+    const gLine = (c) => { const l = new THREE.Line(lineGeo([[0, 0, 0], [0, 0, 0]]), new THREE.LineDashedMaterial({ color: c, dashSize: .06, gapSize: .05, transparent: true, opacity: .9 })); L.add(l); return l; };
+    const gDrop = gLine(COL.amber), gBack = gLine(COL.amber), gSide = gLine(COL.amber);
+    const tX = label('', 'tick hot'), tY = label('', 'tick hot'), tZ = label('', 'tick hot'), tCard = label('', 'card'); L.add(tX, tY, tZ, tCard);
+    const setLine = (l, a_, b_) => { l.geometry.setFromPoints([new THREE.Vector3(...a_), new THREE.Vector3(...b_)]); l.computeLineDistances(); };
+    const D = { x: R[CL.x][0], y: R[CL.y][0], z: R[CL.z][0], c: null, shown: { x: false, y: false, z: false } };
+    function placeDemo() {
+      const px = map(CL.x, D.x), py = map(CL.y, D.y), pz = map(CL.z, D.z); dBall.position.set(px, py, pz); dGlow.position.set(px, py, pz);
+      setLine(gDrop, [px, py, pz], [px, -b, pz]); setLine(gBack, [px, -b, pz], [px, -b, -b]); setLine(gSide, [px, py, pz], [-b, py, pz]);
+      gDrop.visible = D.shown.y; gBack.visible = D.shown.z; gSide.visible = D.shown.y;
+      tX.position.set(px, -b - .3, -b); tX.element.textContent = D.shown.x ? fmtV(CL.x, D.x) : ''; tY.position.set(-b - .35, py, pz); tY.element.textContent = D.shown.y ? fmtV(CL.y, D.y) : ''; tZ.position.set(px, -b - .18, pz); tZ.element.textContent = D.shown.z ? fmtV(CL.z, D.z) : '';
+      if (D.c != null) { const c = scaleColor((D.c - R[CL.c][0]) / (R[CL.c][1] - R[CL.c][0]), better); dBall.material.color.copy(c); dGlow.material.color.copy(c); } else { dBall.material.color.set('#ffffff'); dGlow.material.color.set('#ffffff'); }
+      tCard.position.set(px, py + .32, pz); }
+    function demoStart(r) { D.x = R[CL.x][0]; D.y = R[CL.y][0]; D.z = R[CL.z][0]; D.c = null; D.shown = { x: false, y: false, z: false }; L.visible = true; tCard.element.textContent = H.fmtShort(H.dayNum(r.d)); placeDemo(); }
+    const animDemo = (key, to, ms, done) => { const from = D[key]; D.shown[key] = true; v.animate(ms, (e) => { D[key] = from + (to - from) * e; placeDemo(); }, done); };
+    const idxOf = (r) => data.indexOf(r);
+    const setVis = (fn) => { for (let i = 0; i < n; i++) visF[i] = fn(i) ? 1 : 0; paint(); };
+    // centre of the best and worst groups
+    const ring = (c) => { const m = new THREE.Mesh(new THREE.TorusGeometry(.22, .025, 8, 48), new THREE.MeshBasicMaterial({ color: c, transparent: true })); m.visible = false; sc.add(m); return m; };
+    const cTop = ring(neutral ? COL.cyan : COL.green), cBot = ring(neutral ? COL.violet : COL.red), cJoin = new THREE.Line(lineGeo([[0, 0, 0], [0, 0, 0]]), new THREE.LineDashedMaterial({ color: '#ffffff', dashSize: .08, gapSize: .06 })); cJoin.visible = false; sc.add(cJoin);
+    const centre = (G_) => [CL.x, CL.y, CL.z].map((k) => map(k, median(G_.map((r) => r[k]))));
+    const showCentres = (on) => { [cTop, cBot, cJoin].forEach((o) => { o.visible = on; }); if (!on || top.length < 3 || bot.length < 3) return; const a_ = centre(top), b_ = centre(bot); cTop.position.set(...a_); cBot.position.set(...b_); cJoin.geometry.setFromPoints([new THREE.Vector3(...a_), new THREE.Vector3(...b_)]); cJoin.computeLineDistances(); v.animate(900, (e) => { cTop.scale.setScalar(e); cBot.scale.setScalar(e); }); };
+    v.tourEnd = () => { L.visible = false; showCentres(false); visF.fill(1); filt = 'all'; paint(); if (v.fchips) v.fchips.select('all'); extras.visible = true; v.pulseAxis(-1); };
+    const pickRecent = (G_, not) => { for (let i = data.length - 1; i >= 0; i--) if (G_.indexOf(data[i]) >= 0 && not.indexOf(data[i]) < 0) return data[i]; return null; };
     v.tour = () => {
-      const a0 = axes[0], st = [];
-      st.push({ say: 'This is your day cloud. Every dot is one day. Its position comes from three measures, and its colour from a fourth.', go: () => { v.setFilter('all'); v.look('iso'); v.pulseAxis(-1); } });
-      st.push({ say: 'Left to right is ' + lowerFirst(nx) + '. Dots further right had a higher value.', go: () => { v.look('front'); v.pulseAxis(0); } });
-      st.push({ say: 'Up and down is ' + lowerFirst(ny) + '. Higher dots had more.', go: () => v.pulseAxis(1) });
-      st.push({ say: 'Front to back is ' + lowerFirst(nz) + '. Turning to the side shows it.', go: () => { v.look('side'); v.pulseAxis(2); } });
-      st.push({ say: 'Colour is ' + cn + '. ' + (neutral ? 'Cyan is high and violet is low.' : 'Green is a good day, red is a poor one.'), go: () => { v.look('iso'); v.pulseAxis(-1); } });
-      st.push({ say: 'Here are only your ' + (neutral ? 'high ' + cn + ' days.' : 'best ' + cn + ' days, the top third.'), go: () => v.setFilter('best') });
-      st.push({ say: 'And here are your ' + (neutral ? 'low ones.' : 'worst third.') + ' Notice where each group sits.', go: () => v.setFilter('worst') });
-      if (a0 && Math.abs(a0.e) >= .3) st.push({ say: 'Side by side, the clearest difference is ' + lowerFirst(H.MK[a0.k].l) + '. It is typically ' + say(a0.k, a0.m1) + ' on your best days, against ' + say(a0.k, a0.m0) + ' on your worst.', go: () => { v.setFilter('split'); v.look(lookFor(a0.k)); v.pulseAxis(xi[a0.k]); } });
-      else st.push({ say: 'None of these three measures separates your best and worst days much. Pick other measures in the menus above to find one that does.', go: () => { v.setFilter('split'); v.look('front'); } });
-      st.push({ say: 'The white ring is your latest day, and the bright trail joins the last two weeks. Use the Try it controls, or change any of the four measures in the menus.', go: () => { v.setFilter('all'); v.look('iso'); v.pulseAxis(-1); } });
+      const st = [], ex1 = last, ex2 = pickRecent(bot, [ex1]) || data[Math.floor(n / 2)], ex3 = pickRecent(top, [ex1, ex2]) || data[Math.floor(n / 3)], a0 = axes[0];
+      const colourWord = (r) => (neutral ? (r[CL.c] >= hi3 ? 'cyan, a high value' : r[CL.c] <= lo3 ? 'violet, a low value' : 'in between') : (top.indexOf(r) >= 0 ? 'green, one of your best days' : bot.indexOf(r) >= 0 ? 'red, one of your worst days' : 'amber, an ordinary day'));
+      const cnS = lowerFirst(H.MK[CL.c].l), xnS = lowerFirst(nx), ynS = lowerFirst(ny), znS = lowerFirst(nz);
+      st.push({ say: 'Let’s build this chart from nothing, one day at a time. The white dot in the corner is about to become a single day: ' + H.fmtDay(ex1.d) + '.', go: () => { filt = 'all'; setVis(() => false); extras.visible = false; showCentres(false); demoStart(ex1); v.fly(LOOK.front[0], LOOK.front[1], 1400); v.pulseAxis(-1); }, min: 3000 });
+      st.push({ say: 'Left to right is ' + xnS + '. That day it was ' + say(CL.x, ex1[CL.x]) + ', so the dot slides right until it sits at ' + say(CL.x, ex1[CL.x]) + ' on the bottom edge.', go: () => { demoStart(ex1); v.pulseAxis(0); }, after: (next) => animDemo('x', ex1[CL.x], 3500, next), min: 4500 });
+      st.push({ say: 'Up and down is ' + ynS + '. That day it was ' + say(CL.y, ex1[CL.y]) + ', so the dot rises to that height. The dashed line drops to the floor so you can see where it stands.', go: () => { D.x = ex1[CL.x]; D.shown.x = true; placeDemo(); v.pulseAxis(1); }, after: (next) => animDemo('y', ex1[CL.y], 3500, next), min: 4500 });
+      st.push({ say: 'A flat chart only has room for two measures. To add a third, we turn it, so you can see depth.', go: () => { D.x = ex1[CL.x]; D.y = ex1[CL.y]; D.shown.x = D.shown.y = true; placeDemo(); v.pulseAxis(-1); v.fly(LOOK.iso[0], LOOK.iso[1], 2600); }, min: 3200 });
+      st.push({ say: 'Front to back is ' + znS + '. That night it was ' + say(CL.z, ex1[CL.z]) + ', so the dot moves back to that depth. The line on the floor shows how far back it went.', go: () => { v.pulseAxis(2); }, after: (next) => animDemo('z', ex1[CL.z], 3500, next), min: 4500 });
+      st.push({ say: 'The last measure is colour. ' + H.MK[CL.c].l + ' that day was ' + say(CL.c, ex1[CL.c]) + ', so the dot turns ' + colourWord(ex1) + '.', go: () => { D.x = ex1[CL.x]; D.y = ex1[CL.y]; D.z = ex1[CL.z]; D.shown = { x: true, y: true, z: true }; placeDemo(); v.pulseAxis(-1); }, after: (next) => { const to = ex1[CL.c], from = R[CL.c][0] + (R[CL.c][1] - R[CL.c][0]) / 2; v.animate(1600, (e) => { D.c = from + (to - from) * e; placeDemo(); }, next); }, min: 3000 });
+      [ex2, ex3].forEach((ex, j) => st.push({ say: (j ? 'And one more: ' : 'That is one whole day. The same four steps place every other day. Here is ') + H.fmtDay(ex.d) + ': ' + xnS + ' ' + say(CL.x, ex[CL.x]) + ', ' + ynS + ' ' + say(CL.y, ex[CL.y]) + ', ' + znS + ' ' + say(CL.z, ex[CL.z]) + '. ' + H.MK[CL.c].l + ' ' + say(CL.c, ex[CL.c]) + ', so it is ' + colourWord(ex) + '.',
+        go: () => { const keep = [ex1].concat(j ? [ex2] : []).map(idxOf); setVis((i) => keep.indexOf(i) >= 0); demoStart(ex); },
+        after: (next) => { animDemo('x', ex[CL.x], 1800); animDemo('y', ex[CL.y], 1800); animDemo('z', ex[CL.z], 1800, () => { const to = ex[CL.c]; v.animate(900, (e) => { D.c = R[CL.c][0] + (to - R[CL.c][0]) * e; placeDemo(); }, next); }); }, min: 5000 }));
+      st.push({ say: 'Every other day is placed in exactly the same way. Here they come, oldest first, a week at a time.', go: () => { L.visible = false; const keep = [ex1, ex2, ex3].map(idxOf); setVis((i) => keep.indexOf(i) >= 0); },
+        after: (next) => { const keep = [ex1, ex2, ex3].map(idxOf); v.animate(9000, (e) => { const upto = Math.floor(e * n); setVis((i) => i < upto || keep.indexOf(i) >= 0); }, next); }, min: 9500 });
+      st.push({ say: 'Now there are ' + n + ' dots, one for each day. A crowd like this is hard to read, so let’s split it up by colour.', go: () => { setVis(() => true); extras.visible = false; } });
+      st.push({ say: neutral ? 'These are the days with high ' + cnS + '.' : 'These are only your best days by ' + cnS + ', the top third. Notice roughly where they sit.', go: () => v.setFilter('best'), min: 3500 });
+      st.push({ say: neutral ? 'And these are the days with low ' + cnS + '.' : 'And these are your worst third. Compare where they sit with the green ones.', go: () => v.setFilter('worst'), min: 3500 });
+      st.push({ say: 'To compare the two groups, we mark the middle of each. The ' + (neutral ? 'cyan' : 'green') + ' ring is the middle of your ' + (neutral ? 'high' : 'best') + ' days, and the ' + (neutral ? 'violet' : 'red') + ' ring the middle of your ' + (neutral ? 'low' : 'worst') + ' days.', go: () => { v.setFilter('split'); showCentres(true); v.fly(LOOK.iso[0], LOOK.iso[1], 1500); }, min: 4000 });
+      if (a0 && Math.abs(a0.e) >= .3) st.push({ say: 'The gap between the two rings is what separates your good days from your bad ones. Looking from this side, the gap is mostly in ' + lowerFirst(H.MK[a0.k].l) + ': ' + say(a0.k, a0.m1) + ' in the middle of your best days, against ' + say(a0.k, a0.m0) + ' for your worst.', go: () => { v.look(lookFor(a0.k)); v.pulseAxis(xi[a0.k]); }, min: 5000 });
+      else st.push({ say: 'The two rings sit close together, which means none of these three measures separates your good and bad days much. Pick other measures in the menus above to look for one that does.', go: () => v.look('front') });
+      st.push({ say: 'That is the whole chart: one dot per day, placed by three measures and coloured by a fourth. The bright trail joins your last two weeks. Use the Show and Look along buttons to explore it yourself.', go: () => { showCentres(false); v.setFilter('all'); extras.visible = true; v.look('iso'); v.pulseAxis(-1); } });
       return st;
     };
     v.onPick = (ray) => { const hit = ray.intersectObject(pts)[0]; if (!hit) return; const r = data[hit.index]; sel.position.set(...[0, 1, 2].map((j) => pos[hit.index * 3 + j])); sel.material.opacity = 1; v.read.textContent = info(r); };
@@ -552,7 +602,7 @@
     // the nights themselves
     const pos = new Float32Array(data.length * 3); data.forEach((r, i) => { pos.set([(clamp((r.x - Rx[0]) / (Rx[1] - Rx[0]), -.05, 1.05) - .5) * size, zmap(r.z), (.5 - clamp((r.y - Ry[0]) / (Ry[1] - Ry[0]), -.05, 1.05)) * size], i * 3); });
     const pg = new THREE.BufferGeometry(); pg.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    sc.add(new THREE.Points(pg, new THREE.PointsMaterial({ size: .06, color: COL.ink, map: dotTexture(), transparent: true, opacity: .55, depthWrite: false })));
+    const specks = new THREE.Points(pg, new THREE.PointsMaterial({ size: .06, color: COL.ink, map: dotTexture(), transparent: true, opacity: .55, depthWrite: false })); sc.add(specks);
     const hs = size / 2;
     const nm = (k, l) => H.MK[k].l.replace(/ \(day\)$/, '') + (l ? ' the day before' : '');
     sc.add(label(nm(SF.x, lx), 'axis', [0, -1.75, hs + .35])); sc.add(label(fmtV(SF.x, Rx[0]), 'tick', [-hs, -1.65, hs + .12])); sc.add(label(fmtV(SF.x, Rx[1]), 'tick', [hs, -1.65, hs + .12]));
@@ -600,12 +650,55 @@
     v.animXY = (X1, Y1, ms, done) => { const X0 = S_.X, Y0 = S_.Y; v.animate(ms, (e) => v.setXY(X0 + (X1 - X0) * e, Y0 + (Y1 - Y0) * e), done); };
     v.tick = (t) => { const k = 1 + .25 * Math.sin(t * 3); mkGlow.scale.set(.6 * k, .6 * k, 1); };
     const best_ = sup.length ? sup.reduce((a_, b_) => ((better === -1 ? -b_.z : b_.z) > (better === -1 ? -a_.z : a_.z) ? b_ : a_)) : null, worst_ = sup.length ? sup.reduce((a_, b_) => ((better === -1 ? -b_.z : b_.z) < (better === -1 ? -a_.z : a_.z) ? b_ : a_)) : null;
+    // ---- lesson: from one night on a map, to all nights, to the averaged sheet
+    const finalY = new Float32Array(P.count); for (let i = 0; i < P.count; i++) finalY[i] = P.getY(i);
+    const zMean = mean(data.map((r) => r.z)), flatY = zmap(zMean);
+    const grow = (k) => { for (let i = 0; i < P.count; i++) P.setY(i, flatY + (finalY[i] - flatY) * k); P.needsUpdate = true; };
+    const LG = new THREE.Group(); sc.add(LG);
+    const markerParts = [mk, mkGlow, stem, profX, profY, mkLab];
+    const showMarker = (on) => markerParts.forEach((o) => { o.visible = on; });
+    const night = (r, big) => { const g_ = new THREE.Group(), ball = new THREE.Mesh(new THREE.SphereGeometry(big ? .07 : .045, 16, 10), new THREE.MeshBasicMaterial({ color: '#ffffff' })), st_ = new THREE.Line(lineGeo([[0, 0, 0], [0, 1, 0]]), new THREE.LineBasicMaterial({ color: COL.amber, transparent: true, opacity: .7 })); g_.add(ball, st_); LG.add(g_);
+      const lab_ = big ? label('', 'card') : null; if (lab_) g_.add(lab_);
+      g_.setAt = (X, Y, z, txt) => { const p_ = toScene(X, Y, z == null ? Rz[0] : z), fy = -1.6, y_ = z == null ? fy : p_[1]; ball.position.set(p_[0], y_, p_[2]); st_.geometry.setFromPoints([new THREE.Vector3(p_[0], fy, p_[2]), new THREE.Vector3(p_[0], y_, p_[2])]); st_.visible = z != null; if (lab_) { lab_.position.set(p_[0], y_ + .3, p_[2]); lab_.element.textContent = txt || ''; } };
+      return g_; };
+    const clearLG = () => { while (LG.children.length) { const o = LG.children.pop(); o.traverse((q) => { if (q.geometry) q.geometry.dispose(); if (q.material) q.material.dispose(); if (q.element && q.element.parentNode) q.element.parentNode.removeChild(q.element); }); } v.nightA = null; };
+    // the circle of nearby nights around one spot
+    const disc = new THREE.Mesh(new THREE.RingGeometry(.96, 1, 64), new THREE.MeshBasicMaterial({ color: COL.amber, transparent: true, opacity: .9, side: THREE.DoubleSide })); disc.rotation.x = -Math.PI / 2; disc.visible = false; sc.add(disc);
+    const discFill = new THREE.Mesh(new THREE.CircleGeometry(1, 64), new THREE.MeshBasicMaterial({ color: COL.amber, transparent: true, opacity: .1, side: THREE.DoubleSide, depthWrite: false })); discFill.rotation.x = -Math.PI / 2; discFill.visible = false; sc.add(discFill);
+    let nearPts = null;
+    const showNear = (X, Y) => { const p_ = toScene(X, Y, Rz[0]), sxs = bwx * 1.6 / (Rx[1] - Rx[0]) * size, sys = bwy * 1.6 / (Ry[1] - Ry[0]) * size; [disc, discFill].forEach((o) => { o.visible = true; o.position.set(p_[0], -1.59, p_[2]); o.scale.set(sxs, sys, 1); });
+      const near = data.filter((r) => { const dx = (r.x - X) / bwx, dy = (r.y - Y) / bwy; return dx * dx + dy * dy <= 1.6 * 1.6; }), arr = new Float32Array(near.length * 3); near.forEach((r, i) => arr.set(toScene(r.x, r.y, r.z), i * 3));
+      if (nearPts) { sc.remove(nearPts); nearPts.geometry.dispose(); } const ng = new THREE.BufferGeometry(); ng.setAttribute('position', new THREE.BufferAttribute(arr, 3)); nearPts = new THREE.Points(ng, new THREE.PointsMaterial({ size: .11, color: COL.amber, map: dotTexture(), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending })); sc.add(nearPts); return near.length; };
+    const hideNear = () => { disc.visible = discFill.visible = false; if (nearPts) { sc.remove(nearPts); nearPts.geometry.dispose(); nearPts = null; } };
+    const setSheet = (on) => { mesh.visible = wire.visible = on; };
+    v.tourEnd = () => { clearLG(); hideNear(); grow(1); setSheet(true); specks.geometry.setDrawRange(0, Infinity); specks.material.opacity = .55; showMarker(true); };
+    // an ordinary night near the middle of the map, then a spread of others
+    const nx_ = (r) => Math.abs((r.x - med('x')) / (sx || 1)) + Math.abs((r.y - med('y')) / (sy || 1));
+    const exN = data.slice(-120).reduce((a_, b_) => (nx_(b_) < nx_(a_) ? b_ : a_), data[data.length - 1]);
+    const spread = [.1, .3, .5, .7, .9].map((q) => data.slice().sort((a_, b_) => a_.x + a_.y / (sy || 1) * (sx || 1) - (b_.x + b_.y / (sy || 1) * (sx || 1)))[Math.floor(q * (data.length - 1))]);
     v.tour = () => {
       const st = [], lo = (R_) => R_[0] + (R_[1] - R_[0]) * .12, hi = (R_) => R_[0] + (R_[1] - R_[0]) * .88, mx = med('x'), my = med('y');
-      st.push({ say: 'This surface shows how two things together line up with your ' + zn + ' that night.', go: () => { v.go('home'); } });
-      st.push({ say: 'Looking down from above, the floor is a map. Left to right is ' + xn + '. Front to back is ' + yn + '.', go: () => { v.fly([0, 7.2, .01], [0, 0, 0], 1500); } });
-      st.push({ say: 'The height of the sheet is your typical ' + zn + ' for each combination. ' + (better ? 'High and green is better. Low and red is worse.' : ''), go: () => { v.fly(v.home.p.toArray(), v.home.t.toArray(), 1500); } });
-      st.push({ say: () => 'The white marker is one combination: ' + xn + ' at ' + say(SF.x, mx) + ' and ' + yn + ' at ' + say(SF.y, my) + '. Your ' + zn + ' there is typically ' + say(SF.z, v.curZ) + '.', after: (next) => v.animXY(mx, my, 1200, next) });
+      st.push({ say: 'Let’s build this surface from scratch. We start looking straight down at an empty floor. The floor is a map: left to right is ' + xn + ', from ' + say(SF.x, Rx[0]) + ' to ' + say(SF.x, Rx[1]) + '. Front to back is ' + yn + ', from ' + say(SF.y, Ry[0]) + ' to ' + say(SF.y, Ry[1]) + '.',
+        go: () => { clearLG(); hideNear(); setSheet(false); showMarker(false); specks.geometry.setDrawRange(0, 0); v.fly([0, 7.4, .01], [0, -1.6, 0], 1600); }, min: 5000 });
+      st.push({ say: 'Here is one night: ' + H.fmtDay(exN.d) + '. ' + xn.charAt(0).toUpperCase() + xn.slice(1) + ' was ' + say(SF.x, exN.x) + ', and ' + yn + ' was ' + say(SF.y, exN.y) + '. So the dot slides to that spot on the map.',
+        go: () => { clearLG(); const g_ = night(exN, true); v.nightA = g_; g_.setAt(Rx[0], Ry[1], null, H.fmtShort(H.dayNum(exN.d))); },
+        after: (next) => v.animate(2400, (e) => v.nightA.setAt(Rx[0] + (exN.x - Rx[0]) * e, Ry[1], null, H.fmtShort(H.dayNum(exN.d))), () => v.animate(2400, (e) => v.nightA.setAt(exN.x, Ry[1] + (exN.y - Ry[1]) * e, null, H.fmtShort(H.dayNum(exN.d))), next)), min: 6000 });
+      st.push({ say: 'Now we tilt the view to see height. Height is the result: your ' + zn + ' that night, which was ' + say(SF.z, exN.z) + '. The dot rises to that height.',
+        go: () => { if (!v.nightA) { v.nightA = night(exN, true); } v.nightA.setAt(exN.x, exN.y, null, ''); v.fly(v.home.p.toArray(), v.home.t.toArray(), 2000); },
+        after: (next) => setTimeout(() => v.animate(2600, (e) => v.nightA.setAt(exN.x, exN.y, Rz[0] + (exN.z - Rz[0]) * e, fmtV(SF.z, Rz[0] + (exN.z - Rz[0]) * e)), next), 1800), min: 5500 });
+      st.push({ say: 'Five more nights, placed the same way: find the spot on the map, then rise to that night’s ' + zn + '.',
+        after: (next) => { const gs = spread.map((r) => { const g_ = night(r, false); g_.setAt(r.x, r.y, null); return g_; }); let i = 0; const one = () => { if (i >= gs.length) return next(); const r = spread[i], g_ = gs[i++]; v.animate(800, (e) => g_.setAt(r.x, r.y, Rz[0] + (r.z - Rz[0]) * e), one); }; one(); }, min: 5500 });
+      st.push({ say: 'And now all ' + data.length + ' nights. Each white speck is one of them.', go: () => { specks.geometry.setDrawRange(0, 0); },
+        after: (next) => v.animate(6500, (e) => specks.geometry.setDrawRange(0, Math.floor(e * data.length)), next), min: 7000 });
+      st.push({ say: () => { const nn = showNear(med('x'), med('y')); return 'That is still just a cloud of points. To turn it into a surface, pick one spot on the map, and look at the nights close to it. The amber circle holds about ' + nn + ' of them.'; },
+        go: () => { clearLG(); specks.geometry.setDrawRange(0, Infinity); specks.material.opacity = .25; }, min: 5000 });
+      st.push({ say: () => { const e_ = est(med('x'), med('y')); return 'Their average ' + zn + ' is ' + say(SF.z, e_.z) + ', with the closest nights counting most. That average becomes the height of the sheet at this spot.'; },
+        go: () => { showNear(med('x'), med('y')); showMarker(true); profX.visible = profY.visible = false; v.setXY(med('x'), med('y')); }, min: 4500 });
+      st.push({ say: 'Do that for every spot on the map, and the averages join up into a smooth sheet.',
+        go: () => { hideNear(); showMarker(false); grow(0); setSheet(true); },
+        after: (next) => v.animate(4000, (e) => grow(e), next), min: 4500 });
+      st.push({ say: 'So the height of the sheet is your typical ' + zn + ' for each combination. ' + (better ? (better === 1 ? 'High and green is better, low and red is worse. ' : 'Low and green is better, high and red is worse. ') : '') + 'Dim parts have few real nights nearby, so treat those as guesswork.', go: () => { grow(1); setSheet(true); specks.material.opacity = .55; } });
+      st.push({ say: 'Now we can use the sheet. The white marker sits on it, and you can move it to any combination. The cyan line through it shows what changing ' + xn + ' alone does, and the violet line, ' + yn + ' alone.', go: () => { clearLG(); hideNear(); grow(1); setSheet(true); showMarker(true); }, after: (next) => v.animXY(mx, my, 1200, next), min: 5000 });
       st.push({ say: 'Watch the marker as ' + yn + ' goes from low to high, with ' + xn + ' held where it is. It follows the violet line.', after: (next) => v.animXY(mx, lo(Ry), 900, () => v.animXY(mx, hi(Ry), 3600, next)), min: 4800 });
       const moved = (a_, b_) => (Math.abs(b_ - a_) < zsd * .2 ? 'barely changes: ' + say(SF.z, a_) + ' at the low end, ' + say(SF.z, b_) + ' at the high end. A flat line means that input makes little difference on its own.' : 'goes from ' + say(SF.z, a_) + ' to ' + say(SF.z, b_) + '. The steeper the line, the more that input matters.');
       st.push({ say: () => zn.charAt(0).toUpperCase() + zn.slice(1) + ' ' + moved(est(mx, lo(Ry)).z, v.curZ) + ' Now ' + xn + ' from low to high, following the cyan line.', after: (next) => v.animXY(lo(Rx), my, 1200, () => v.animXY(hi(Rx), my, 3600, next)), min: 5000 });
@@ -692,12 +785,51 @@
     v.setWeek = (ci, k) => { selS.ci = ci; selS.k = k || null; rowSel.value = selS.k || ''; wkSl.set(ci); v._locked = true; v.highlight(ci, selS.k); paintWeek(); };
     v.tryEl = h('div', { class: 'hud-try' }, [h('div', { class: 'hud-sub first' }, ['Try it']), h('p', { class: 'hint' }, ['Slide through the weeks: the chosen week lights up and the table shows its numbers against your usual. Pick a measure to light up just that row.']), wkSl, h('label', { class: 'hud-pick' }, [h('span', {}, ['Measure']), rowSel]), h('div', { class: 'hud-row2' }, [goB, clearB]), weekTable]);
     paintWeek();
+    // ---- lesson: one week of one measure becomes one bar, then a row, then the year
+    cells.forEach((c) => { c.hgt = Math.max(.03, Math.abs(c.signed) * .8); });
+    const placeCell = (i, k) => { const c = cells[i]; if (k <= 0) { s.set(0, 0, 0); p.set(0, -50, 0); } else { const hh = c.hgt * k; p.set(colX(c.ci), c.signed >= 0 ? .012 : -hh - .012, rowZ(c.ri)); s.set(1, hh, 1); } m4.compose(p, q, s); inst.setMatrixAt(i, m4); edges.setMatrixAt(i, m4); };
+    const flush = () => { inst.instanceMatrix.needsUpdate = true; edges.instanceMatrix.needsUpdate = true; inst.computeBoundingSphere && inst.computeBoundingSphere(); };
+    const showCells = (fn) => { cells.forEach((c, i) => placeCell(i, fn(c, i))); flush(); };
+    const TL = new THREE.Group(); sc.add(TL);
+    const clearTL = () => { while (TL.children.length) { const o = TL.children.pop(); o.traverse((q_) => { if (q_.geometry) q_.geometry.dispose(); if (q_.material) q_.material.dispose(); }); if (o.element && o.element.parentNode) o.element.parentNode.removeChild(o.element); } };
+    const usualLine = (k) => { const z = rowZ(kst[k].ri); const l = new THREE.Line(lineGeo([[-W / 2, .02, z], [W / 2, .02, z]]), new THREE.LineDashedMaterial({ color: COL.amber, dashSize: .1, gapSize: .07 })); l.computeLineDistances(); TL.add(l); };
+    // seven nightly dots around a week's column, at the same scale as the bars
+    const sgOf = {}; keys.forEach((k) => { const all = S.dates.map((d) => S.D[d][k]).filter(num), mu = mean(all); sgOf[k] = Math.sqrt(variance(all, mu) || 1) || 1; });
+    const dayDots = (c) => { const k = c.k, x0 = colX(c.ci), z = rowZ(c.ri), better = kst[k].better || 1, dots = [];
+      for (let j = 0; j < 7; j++) { const ds = H.dayStr(c.n + j), r = S.D[ds]; if (!r || !num(r[k])) continue; const y = clamp((r[k] - kst[k].mu) / sgOf[k], -2.5, 2.5) * better * .8, x = x0 + (j - 3) * .13;
+        const good = y >= 0, ball = new THREE.Mesh(new THREE.SphereGeometry(.035, 12, 8), new THREE.MeshBasicMaterial({ color: good ? COL.green : COL.red })), st_ = new THREE.Line(lineGeo([[x, 0, z + .62], [x, y, z + .62]]), new THREE.LineBasicMaterial({ color: good ? COL.green : COL.red, transparent: true, opacity: .5 }));
+        ball.position.set(x, y, z + .62); ball.visible = st_.visible = false; TL.add(ball, st_); const lb = label(fmtV(k, r[k]).replace(/ (ms|bpm)$/, ''), 'tick'); lb.position.set(x, y + (y >= 0 ? .14 : -.14), z + .62); lb.visible = false; TL.add(lb); dots.push([ball, st_, lb]); }
+      return dots; };
+    const revealDots = (dots, ms, done) => { let i = 0; const one = () => { if (i >= dots.length) return done && done(); dots[i++].forEach((o) => { o.visible = true; }); setTimeout(one, ms); }; one(); };
+    const idxCell = (c) => cells.indexOf(c);
+    v.tourEnd = () => { clearTL(); showCells(() => 1); scan.visible = wall.visible = true; v.highlight(null, null); };
+    const hk0 = keys.indexOf('avg_hrv') >= 0 ? 'avg_hrv' : keys[0];
+    const rowCells = cells.filter((c) => c.k === hk0);
+    const exUp = rowCells.slice(-26).reduce((a_, b_) => (b_.signed > a_.signed ? b_ : a_), rowCells[rowCells.length - 1] || cells[0]);
+    const exDn = rowCells.slice(-26).reduce((a_, b_) => (b_.signed < a_.signed ? b_ : a_), rowCells[rowCells.length - 1] || cells[0]);
+    const closeTo = (c, d) => { const x = colX(c.ci), z = rowZ(c.ri); v.fly([x + 1.2, 1.7 + (d || 0), z + 3.9], [x, .45, z + .3], 1800); };
     v.tour = () => {
       const st = [], best = scored[0], worst = scored[scored.length - 1], hk = keys.indexOf('avg_hrv') >= 0 ? 'avg_hrv' : keys[0];
-      st.push({ say: 'This is your year at a glance. Every column is one week. A year ago is on the left, and this week is on the right.', go: () => { v.highlight(null, null); v.go('home'); } });
-      st.push({ say: 'Every row is one measure, named at the right-hand end. This row is ' + lowerFirst(H.MK[hk].l) + '.', go: () => { v.highlight(null, hk); v.focusRow(hk); } });
-      st.push({ say: 'Each bar compares that week with your usual. A green bar rising up means a better week than usual. A red bar sinking below the floor means a worse one. The taller the bar, the more unusual the week.' });
-      st.push({ say: 'From above it reads like a calendar heat map.', go: () => { v.highlight(null, null); v.go('top'); } });
+      const hn = lowerFirst(H.MK[hk0].l), mu0 = kst[hk0].mu, hb = (kst[hk0].better || 0) >= 0 ? 'higher' : 'lower';
+      st.push({ say: 'Let’s build this chart from one measure and one week. This row is ' + hn + ', and we’re looking at the week of ' + H.fmtDay(H.dayStr(exUp.n)) + '.',
+        go: () => { clearTL(); v.highlight(null, null); scan.visible = wall.visible = false; showCells(() => 0); closeTo(exUp); }, min: 4000 });
+      st.push({ say: 'The dashed amber line is your usual ' + hn + ': ' + say(hk0, mu0) + ', your average across all your data. Think of it as the floor.', go: () => { clearTL(); usualLine(hk0); }, min: 4000 });
+      st.push({ say: 'Each dot is one night that week. Dots above the line were better than usual, dots below were worse. For ' + hn + ', ' + hb + ' counts as better.',
+        go: () => { clearTL(); usualLine(hk0); v.dots = dayDots(exUp); }, after: (next) => revealDots(v.dots, 650, next), min: 5500 });
+      st.push({ say: 'The bar is the average of those nights: ' + say(hk0, exUp.m) + '. It rises from the line to that height, and it is green because the week was better than usual. The taller the bar, the more unusual the week.',
+        go: () => { if (!v.dots) { clearTL(); usualLine(hk0); v.dots = dayDots(exUp); } v.dots.forEach((d) => d.forEach((o) => { o.visible = true; })); },
+        after: (next) => { const i = idxCell(exUp); v.animate(2800, (e) => { placeCell(i, e); flush(); }, next); }, min: 5500 });
+      if (exDn !== exUp && exDn.signed < 0) st.push({ say: 'Here is a worse week, ' + H.fmtDay(H.dayStr(exDn.n)) + '. The nights mostly sat below the line, averaging ' + say(hk0, exDn.m) + ', so the bar sinks under the floor in red.',
+        go: () => { clearTL(); usualLine(hk0); showCells((c) => (c === exUp ? 1 : 0)); closeTo(exDn); v.dots = dayDots(exDn); },
+        after: (next) => revealDots(v.dots, 350, () => { const i = idxCell(exDn); v.animate(2400, (e) => { placeCell(i, e); flush(); }, next); }), min: 6000 });
+      st.push({ say: 'Doing the same for every week fills the whole row: a year of ' + hn + ', a year ago on the left and this week on the right.',
+        go: () => { clearTL(); usualLine(hk0); const z = rowZ(kst[hk0].ri); v.fly([1, 3.2, z + 7], [0, 0, z], 2000); showCells((c) => (c === exUp || c === exDn ? 1 : 0)); },
+        after: (next) => { const order = rowCells.slice().sort((a_, b_) => a_.ci - b_.ci); v.animate(6000, (e) => { const upto = e * order.length; order.forEach((c, j) => { placeCell(idxCell(c), clamp(upto - j, 0, 1)); }); flush(); }, next); }, min: 6500 });
+      st.push({ say: 'Every other measure gets its own row, built the same way, each against its own usual. Sleep, recovery, resting heart rate, steps, training, drinking and more.',
+        go: () => { clearTL(); showCells((c) => (c.k === hk0 ? 1 : 0)); v.go('home'); },
+        after: (next) => { const others = keys.filter((k) => k !== hk0); v.animate(6500, (e) => { const upto = e * others.length; cells.forEach((c, i) => { if (c.k === hk0) return; placeCell(i, clamp(upto - others.indexOf(c.k), 0, 1)); }); flush(); }, next); }, min: 7000 });
+      st.push({ say: 'So reading along a row shows one measure through the year. Reading down a column shows one whole week, every measure at once.', go: () => { clearTL(); showCells(() => 1); scan.visible = wall.visible = true; v.highlight(null, null); v.go('home'); }, min: 4500 });
+      st.push({ say: 'From above it reads like a calendar heat map.', go: () => { clearTL(); showCells(() => 1); scan.visible = wall.visible = true; v.highlight(null, null); v.go('top'); }, min: 3500 });
       if (best) st.push({ say: 'Taking sleep, recovery and heart measures together, your best week was the week of ' + H.fmtDay(H.dayStr(cols[best.ci])) + '. ' + describe(best).replace(/^w\/c [^:.]+[:.]\s*/, ''), go: () => { v.setWeek(best.ci); v.focusWeek(best.ci); } });
       if (worst) st.push({ say: 'Your worst was the week of ' + H.fmtDay(H.dayStr(cols[worst.ci])) + '. ' + describe(worst).replace(/^w\/c [^:.]+[:.]\s*/, ''), go: () => { v.setWeek(worst.ci); v.focusWeek(worst.ci); } });
       if (lastW) st.push({ say: 'Your latest full week ranks ' + (scored.indexOf(lastW) + 1) + ' out of ' + scored.length + ', where one is best.', go: () => { v.setWeek(lastW.ci); v.focusWeek(lastW.ci); } });
@@ -724,22 +856,22 @@
   function stopSpeech() { if (canSpeak) speechSynthesis.cancel(); }
   // Speaks sentence by sentence (long utterances get cut off in some browsers). Calls done once, with a timer as a safety net.
   function speak(text, done) {
-    const readMs = Math.max(2600, text.split(/\s+/).length * 330);
-    let fin = false; const t0 = performance.now(), end = () => { if (fin) return; const left = readMs * .75 - (performance.now() - t0); if (left > 0) { setTimeout(() => { if (!fin) { fin = true; clearTimeout(guard); done(); } }, left); fin = true; return; } fin = true; clearTimeout(guard); done(); };
+    const readMs = Math.max(3000, text.split(/\s+/).length * 360);
+    let fin = false, ended = false; const t0 = performance.now(), end = () => { if (fin || ended) return; ended = true; clearTimeout(guard); const left = readMs * .75 - (performance.now() - t0); setTimeout(() => { if (!fin) { fin = true; done(); } }, Math.max(0, left)); };
     let guard = setTimeout(end, soundOn && canSpeak ? readMs * 1.8 + 1500 : readMs);
     if (!soundOn || !canSpeak) return () => { fin = true; clearTimeout(guard); };
     stopSpeech(); const parts = text.match(/[^.!?]+[.!?]*/g) || [text]; let i = 0;
-    const next = () => { if (fin) return; if (i >= parts.length) return end(); const u = new SpeechSynthesisUtterance(parts[i++].trim()); u.lang = 'en-GB'; if (voice) u.voice = voice; u.rate = 1.0; u.onend = next; u.onerror = next; speechSynthesis.speak(u); };
+    const next = () => { if (fin) return; if (i >= parts.length) return end(); const u = new SpeechSynthesisUtterance(parts[i++].trim().replace(/\bHRV\b/g, 'H R V').replace(/\bHR\b/g, 'heart rate').replace(/\bpts\b/g, 'points')); u.lang = 'en-GB'; if (voice) u.voice = voice; u.rate = .94; u.onend = next; u.onerror = next; speechSynthesis.speak(u); };
     next(); return () => { fin = true; clearTimeout(guard); stopSpeech(); };
   }
-  function endTour() { if (!tour) return; const t = tour; tour = null; t.cancel && t.cancel(); stopSpeech(); clearTimeout(t.timer); if (t.el && t.el.parentNode) t.el.parentNode.removeChild(t.el); t.vc.card.classList.remove('touring'); if (t.v.freeze) t.v.freeze(false); }
+  function endTour() { if (!tour) return; const t = tour; tour = null; t.cancel && t.cancel(); stopSpeech(); clearTimeout(t.timer); if (t.el && t.el.parentNode) t.el.parentNode.removeChild(t.el); t.vc.card.classList.remove('touring'); if (t.v.freeze) t.v.freeze(false); t.v.anims = []; if (t.v.tourEnd) t.v.tourEnd(); }
   function startTour(vc, v) {
     endTour(); if (!v.tour) return; const steps = v.tour(); if (!steps.length) return;
     vc.card.scrollIntoView({ behavior: 'smooth', block: 'center' }); if (v.release) v.release(); v.controls.autoRotate = false;
     const cap = h('div', { class: 'cap' }), cnt = h('span', { class: 'cnt' }), bar = h('div', { class: 'prog' }, [h('i', {})]);
     const bBack = h('button', { type: 'button', 'aria-label': 'Previous step' }, ['◀']), bPlay = h('button', { type: 'button', 'aria-label': 'Pause' }, ['❚❚']), bNext = h('button', { type: 'button', 'aria-label': 'Next step' }, ['▶']);
     const bSnd = h('button', { type: 'button', 'aria-label': 'Sound' }, [soundOn ? 'Sound on' : 'Sound off']), bX = h('button', { type: 'button', 'aria-label': 'End walkthrough' }, ['✕']);
-    const el = h('div', { class: 'hud-tour' }, [bar, cap, h('div', { class: 'ctl' }, [cnt, bBack, bPlay, bNext, bSnd, bX])]); vc.stage.appendChild(el); vc.card.classList.add('touring');
+    const el = h('div', { class: 'hud-tour' }, [bar, cap, h('div', { class: 'ctl' }, [cnt, bBack, bPlay, bNext, bSnd, bX])]); vc.card.insertBefore(el, vc.card.querySelector('.hud-body')); vc.card.classList.add('touring');
     const T = tour = { vc, v, el, i: -1, playing: true, timer: null, cancel: null };
     function show(i) {
       if (tour !== T) return; T.cancel && T.cancel(); clearTimeout(T.timer); T.i = i; const st = steps[i]; v.anims = []; T.step = (T.step || 0) + 1; const my = T.step;

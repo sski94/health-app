@@ -324,7 +324,7 @@ body.hudmode #brand { color: #4fe3ff; }
 .hud-play b { flex: none; width: 30px; height: 30px; border-radius: 50%; border: 1.5px solid var(--c); display: grid; place-items: center; font: 600 15px var(--font-num); color: var(--c); box-shadow: 0 0 10px rgba(79,227,255,.5); animation: hudp 2.4s ease-in-out infinite; }
 .hud-play small { display: block; font: 400 11px var(--font); color: var(--soft); margin-top: 2px; }
 .hud-btn.q { width: 26px; padding: 4px 0; text-align: center; border-radius: 50%; font-size: 12px; letter-spacing: 0; }
-.hud-tour { position: absolute; left: 8px; right: 8px; bottom: 8px; z-index: 4; background: rgba(2,12,17,.9); border: 1px solid var(--c); border-radius: 3px; padding: 10px 12px 8px; box-shadow: 0 0 24px rgba(79,227,255,.2); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
+.hud-tour { position: relative; margin: 0 0 10px; z-index: 4; background: rgba(2,12,17,.9); border: 1px solid var(--c); border-radius: 3px; padding: 10px 12px 8px; box-shadow: 0 0 24px rgba(79,227,255,.2); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
 .hud-tour .prog { position: absolute; left: 0; right: 0; top: 0; height: 2px; background: rgba(79,227,255,.15); } .hud-tour .prog i { display: block; height: 100%; background: var(--c); transition: width .4s; box-shadow: 0 0 8px var(--c); }
 .hud-tour .cap { font: 400 14px/1.45 var(--font); color: #fff; min-height: 40px; }
 .hud-tour .ctl { display: flex; align-items: center; gap: 6px; margin-top: 8px; }
@@ -357,6 +357,11 @@ body.hudmode #brand { color: #4fe3ff; }
 .hud-week td:nth-child(2), .hud-week td:nth-child(3) { font-family: var(--font-num); font-size: 11px; white-space: nowrap; }
 .hud-week td.up { color: #3df5a6; } .hud-week td.dn { color: #ff6b84; } .hud-week tr.sel td { background: rgba(79,227,255,.1); }
 .hud-week .trip { color: #ffb547; font-size: 11.5px; margin-top: 6px; }
+.hud-sl.focus { outline: 1px solid #ffb547; outline-offset: 4px; border-radius: 2px; background: rgba(255,181,71,.07); box-shadow: 0 0 16px rgba(255,181,71,.25); }
+.hud-sl.focus .st, .hud-sl.focus .sv { color: #ffb547; }
+.hud-l.card { font: 600 10.5px var(--font-num); color: #02070a; background: #d8f6ff; padding: 2px 6px; border-radius: 2px; box-shadow: 0 0 10px rgba(79,227,255,.6); }
+.hud-l.tick.hot { color: #ffb547; font-size: 10px; font-weight: 600; }
+.hud-card.touring .hud-gate, .hud-card.touring .hud-release { display: none !important; }
 /* explainers */
 .hud-card { container-type: inline-size; }
 .hud-cap { font: 400 12.5px/1.45 var(--font); color: var(--soft); margin: -2px 0 9px; }
