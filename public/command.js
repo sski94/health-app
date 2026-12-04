@@ -279,6 +279,7 @@
     const camera = new THREE.PerspectiveCamera(opts.fov || 45, W() / Hh(), .1, 200); camera.position.set(...(opts.cam || [6, 4.5, 7]));
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true; controls.dampingFactor = .08; controls.autoRotate = !still && opts.spin !== false; controls.autoRotateSpeed = opts.spinSpeed || .6;
+    if ((host.clientWidth || 600) < 600 && opts.narrow !== 1) { const t_ = new THREE.Vector3(...(opts.target || [0, 0, 0])); camera.position.sub(t_).multiplyScalar(opts.narrow || 1.4).add(t_); }
     controls.minDistance = opts.minD || 3; controls.maxDistance = opts.maxD || 30; controls.target.set(...(opts.target || [0, 0, 0]));
     const read = h('div', { class: 'hud-read' }), strip = h('div', { class: 'hud-strip' }, [read]); host.appendChild(strip);
     const v = { host, renderer, labels, scene, camera, controls, read, tick: null, alive: true, onPick: null };
@@ -334,7 +335,7 @@
     requestAnimationFrame(loop); if (!visible || document.hidden) return; const t = performance.now() / 1000;
     views.forEach((v) => { if (!v.alive || v.onScreen === false) return; v.runAnims(); v.controls.update(); if (v.tick) v.tick(t); v.renderer.render(v.scene, v.camera); v.labels.render(v.scene, v.camera); v._dc = (v._dc || 0) + 1; if (v._dc % 6 === 0) declutter(v); });
   }
-  const PRI = (el) => { const c = el.className; return /core-num|card/.test(c) ? 6 : /hot/.test(c) ? 5 : /core-sub/.test(c) ? 4 : /axis/.test(c) ? 3 : /row|small/.test(c) ? 2 : 1; };
+  const PRI = (el) => { const c = el.className; return /core-num|card|ringlab/.test(c) ? 6 : /hot/.test(c) ? 5 : /core-sub/.test(c) ? 4 : /axis/.test(c) ? 3 : /row|small/.test(c) ? 2 : 1; };
   function declutter(v) {
     const box = v.labels.domElement, hb = box.getBoundingClientRect(), els = Array.prototype.slice.call(box.children), items = [];
     els.forEach((el) => { el.style.visibility = ''; if (el.style.display === 'none' || !el.textContent) return; const inner = el.firstElementChild && el.classList.contains('row') ? el.firstElementChild : el, r = inner.getBoundingClientRect(); if (!r.width) return; items.push({ el, r, p: PRI(el) }); });
@@ -344,6 +345,77 @@
   }
   let looping = false;
   function clearViews() { views.splice(0).forEach((v) => { v.io.disconnect(); v.dispose(); }); }
+
+  // ---- tick values that read naturally in each measure's own units
+  function tickVals(k, lo, hi, n) {
+    n = n || 5; const span = hi - lo; if (!(span > 0)) return [lo];
+    const m = H.MK[k] || {}, isClock = m.f === H.clock || k === 'bedtime', isDur = m.f === H.hm || /_min$/.test(k);
+    let step;
+    if (isClock) step = [.25, .5, 1, 2, 3].find((x) => span / x <= n) || 4;
+    else if (isDur) step = [10, 15, 30, 60, 120, 180].find((x) => span / x <= n) || 240;
+    else { const raw = span / n, mag = Math.pow(10, Math.floor(Math.log10(raw))), f = raw / mag; step = (f < 1.5 ? 1 : f < 3 ? 2 : f < 7 ? 5 : 10) * mag; }
+    const out = []; for (let x = Math.ceil(lo / step - 1e-9) * step; x <= hi + 1e-9; x += step) out.push(+x.toFixed(6));
+    return out;
+  }
+  const tickText = (k, x) => fmtV(k, x).replace(/ (ms|bpm|pts|kg|sets|steps|min|%)$/, '');
+  // ---- a 3D axis box: grids on the three walls behind the data, number scales on the edges facing you,
+  // both swapping sides as you orbit; plus hover markers that drop to each wall with the exact values
+  function makeAxes(sc, box, spec) {
+    const G = new THREE.Group(); sc.add(G);
+    const [x0, x1] = box.x, [y0, y1] = box.y, [z0, z1] = box.z, cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, cz = (z0 + z1) / 2;
+    const ext = Math.max(x1 - x0, y1 - y0, z1 - z0), off = ext * .045, offT = ext * .13;
+    const gridMat = new THREE.LineBasicMaterial({ color: COL.dim, transparent: true, opacity: LIGHT ? 1 : .55 });
+    const frameMat = new THREE.LineBasicMaterial({ color: COL.soft, transparent: true, opacity: LIGHT ? .5 : .45 });
+    const wallMat = new THREE.MeshBasicMaterial({ color: COL.dim, transparent: true, opacity: LIGHT ? .22 : .12, side: THREE.DoubleSide, depthWrite: false });
+    const segs = (pts, mat) => { const g_ = new THREE.BufferGeometry().setFromPoints(pts.map((p_) => new THREE.Vector3(...p_))); const l = new THREE.LineSegments(g_, mat); G.add(l); return l; };
+    const T = (ax) => (spec[ax] && spec[ax].ticks || []).map((t) => t[0]);
+    const faces = {};
+    const wall = (w, hgt, pos, rot) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(w, hgt), wallMat); m.position.set(...pos); if (rot) m.rotation.set(...rot); m.renderOrder = -1; G.add(m); return m; };
+    [x0, x1].forEach((xv) => { const p_ = []; T('y').forEach((y) => p_.push([xv, y, z0], [xv, y, z1])); T('z').forEach((z) => p_.push([xv, y0, z], [xv, y1, z])); const f = segs(p_, gridMat), fr = segs([[xv, y0, z0], [xv, y1, z0], [xv, y1, z0], [xv, y1, z1], [xv, y1, z1], [xv, y0, z1], [xv, y0, z1], [xv, y0, z0]], frameMat), wl = wall(z1 - z0, y1 - y0, [xv, cy, cz], [0, Math.PI / 2, 0]); faces['x' + xv] = [f, fr, wl]; });
+    [y0, y1].forEach((yv) => { const p_ = []; T('x').forEach((x) => p_.push([x, yv, z0], [x, yv, z1])); T('z').forEach((z) => p_.push([x0, yv, z], [x1, yv, z])); const f = segs(p_, gridMat), fr = segs([[x0, yv, z0], [x1, yv, z0], [x1, yv, z0], [x1, yv, z1], [x1, yv, z1], [x0, yv, z1], [x0, yv, z1], [x0, yv, z0]], frameMat), wl = wall(x1 - x0, z1 - z0, [cx, yv, cz], [-Math.PI / 2, 0, 0]); faces['y' + yv] = [f, fr, wl]; });
+    [z0, z1].forEach((zv) => { const p_ = []; T('x').forEach((x) => p_.push([x, y0, zv], [x, y1, zv])); T('y').forEach((y) => p_.push([x0, y, zv], [x1, y, zv])); const f = segs(p_, gridMat), fr = segs([[x0, y0, zv], [x1, y0, zv], [x1, y0, zv], [x1, y1, zv], [x1, y1, zv], [x0, y1, zv], [x0, y1, zv], [x0, y0, zv]], frameMat), wl = wall(x1 - x0, y1 - y0, [cx, cy, zv]); faces['z' + zv] = [f, fr, wl]; });
+    // labelled edges (these are what pulse when a walkthrough points at an axis)
+    const edgeLine = () => { const l = new THREE.Line(lineGeo([[0, 0, 0], [0, 0, 0]]), new THREE.LineBasicMaterial({ color: COL.cyan, transparent: true, opacity: .9 })); G.add(l); return l; };
+    const edges = { x: edgeLine(), y: edgeLine(), z: edgeLine() };
+    const labs = {}; ['x', 'y', 'z'].forEach((ax) => { if (!spec[ax]) return; labs[ax] = { ticks: (spec[ax].ticks || []).map(([pp, txt]) => { const l = label(txt, 'tick'); G.add(l); return [pp, l]; }), title: spec[ax].title ? (() => { const l = label(spec[ax].title, 'axis'); G.add(l); return l; })() : null }; });
+    const cur = {}; let key = '';
+    const spikeMat = new THREE.LineDashedMaterial({ color: COL.amber, dashSize: ext * .02, gapSize: ext * .015, transparent: true, opacity: .95 });
+    const spikeL = new THREE.LineSegments(new THREE.BufferGeometry(), spikeMat); spikeL.visible = false; G.add(spikeL);
+    const spikeLab = { x: label('', 'tick hot'), y: label('', 'tick hot'), z: label('', 'tick hot') }; Object.values(spikeLab).forEach((l) => { l.visible = false; G.add(l); });
+    const foot = new THREE.Mesh(new THREE.RingGeometry(ext * .012, ext * .02, 20), new THREE.MeshBasicMaterial({ color: COL.amber, side: THREE.DoubleSide })); foot.visible = false; G.add(foot);
+    let lastSpike = null;
+    function place() {
+      const sx = Math.sign(cur.fx - cx) || 1, sz = Math.sign(cur.fz - cz) || 1, sy = cur.by === y0 ? -1 : 1;
+      edges.x.geometry.setFromPoints([new THREE.Vector3(x0, cur.by, cur.fz), new THREE.Vector3(x1, cur.by, cur.fz)]);
+      edges.z.geometry.setFromPoints([new THREE.Vector3(cur.fx, cur.by, z0), new THREE.Vector3(cur.fx, cur.by, z1)]);
+      const yx = spec.yOpp ? cur.bx : cur.fx, yz = spec.yOpp ? cur.fz : cur.bz, syx = Math.sign(yx - cx) || 1;
+      edges.y.geometry.setFromPoints([new THREE.Vector3(yx, y0, yz), new THREE.Vector3(yx, y1, yz)]);
+      if (labs.x) { labs.x.ticks.forEach(([pp, l]) => l.position.set(pp, cur.by + sy * off * .6, cur.fz + sz * off)); if (labs.x.title) labs.x.title.position.set(cx, cur.by + sy * off, cur.fz + sz * offT); }
+      if (labs.z) { labs.z.ticks.forEach(([pp, l]) => l.position.set(cur.fx + sx * off, cur.by + sy * off * .6, pp)); if (labs.z.title) labs.z.title.position.set(cur.fx + sx * offT, cur.by + sy * off, cz); }
+      if (labs.y) { labs.y.ticks.forEach(([pp, l]) => l.position.set(yx + syx * off, pp, yz)); if (labs.y.title) labs.y.title.position.set(yx + syx * off * .4, y1 + (y1 - y0) * .1, yz); }
+      Object.keys(faces).forEach((k) => { const on = k === 'x' + cur.bx || k === 'y' + cur.by || k === 'z' + cur.bz; faces[k].forEach((o) => { o.visible = on; }); });
+      if (lastSpike) api.spike(lastSpike.p, lastSpike.t);
+      if (api.onChange) api.onChange();
+    }
+    const api = {
+      edges, cur,
+      update(cam) { const bx = cam.x > cx ? x0 : x1, bz = cam.z > cz ? z0 : z1, by = cam.y > cy ? y0 : y1, k_ = bx + '|' + by + '|' + bz; if (k_ === key) return; key = k_; Object.assign(cur, { bx, by, bz, fx: bx === x0 ? x1 : x0, fz: bz === z0 ? z1 : z0 }); place(); },
+      // p: point in the scene; t: {x, y, z} value texts (any can be empty)
+      spike(p, t) {
+        lastSpike = p ? { p, t } : null; spikeL.visible = foot.visible = !!p; Object.values(spikeLab).forEach((l) => { l.visible = !!p; }); if (!p || cur.bx == null) return;
+        const sx = Math.sign(cur.fx - cx) || 1, sz = Math.sign(cur.fz - cz) || 1, sy = cur.by === y0 ? -1 : 1;
+        const P_ = (a, b_) => [new THREE.Vector3(...a), new THREE.Vector3(...b_)], v3 = [];
+        v3.push(...P_(p, [p[0], cur.by, p[2]]), ...P_([p[0], cur.by, p[2]], [p[0], cur.by, cur.fz]), ...P_([p[0], cur.by, p[2]], [cur.fx, cur.by, p[2]]), ...P_(p, [cur.bx, p[1], p[2]]), ...P_(p, [p[0], p[1], cur.bz]), ...P_([p[0], p[1], cur.bz], [cur.fx, p[1], cur.bz]));
+        spikeL.geometry.setFromPoints(v3); spikeL.computeLineDistances(); foot.position.set(p[0], cur.by + .002 * sy * -1, p[2]); foot.rotation.set(-Math.PI / 2, 0, 0);
+        spikeLab.x.element.textContent = t.x || ''; spikeLab.x.position.set(p[0], cur.by + sy * off * .6, cur.fz + sz * off * 2.1);
+        spikeLab.z.element.textContent = t.z || ''; spikeLab.z.position.set(cur.fx + sx * off * 2.6, cur.by + sy * off * .6, p[2]);
+        const yx = spec.yOpp ? cur.bx : cur.fx, yz = spec.yOpp ? cur.fz : cur.bz; spikeLab.y.element.textContent = t.y || ''; spikeLab.y.position.set(yx + (Math.sign(yx - cx) || 1) * off * 2.6, p[1], yz);
+      },
+      dispose() { sc.remove(G); }
+    };
+    return api;
+  }
+  const axTicks = (k, lo, hi, mapFn, n) => tickVals(k, lo, hi, n).map((x) => [mapFn(x), tickText(k, x)]);
 
   function gradientLegend(title, lo, hi, better) {
     const g = better === 1 ? [COL.red, COL.mid, COL.green] : better === -1 ? [COL.green, COL.mid, COL.red] : [COL.violet, COL.cyan];
@@ -373,47 +445,46 @@
 
   // ---- 1. Readiness core
   function viewCore(host, A) {
-    const v = makeView(host, { cam: [0, 1.2, 7.2], fov: 40, minD: 3, maxD: 14, spinSpeed: .9, fog: .02 }), sc = v.scene;
-    const lc = new THREE.Color(LEVEL_COL[A.level]);
-    const core = new THREE.Mesh(new THREE.IcosahedronGeometry(1.05, 1), new THREE.MeshBasicMaterial({ color: lc, wireframe: true, transparent: true, opacity: LIGHT ? .3 : .45 }));
-    const inner = new THREE.Mesh(new THREE.SphereGeometry(.62, 32, 16), new THREE.MeshBasicMaterial({ color: lc, transparent: true, opacity: LIGHT ? .1 : .18 }));
-    const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: dotTexture(), color: lc, transparent: true, opacity: .55, depthWrite: false, blending: BLEND })); glow.scale.set(3.4, 3.4, 1);
-    sc.add(core, inner, glow);
-    const T = A.T, defs = [['readiness', 'READINESS', A.readiness, 1.7, LEVEL_COL[A.level]], ['sleep_score', 'SLEEP', T.sleep_score, 2.05, COL.cyan], ['recovery_index', 'RECOVERY', T.recovery_index, 2.4, COL.teal], ['movement_index', 'MOVEMENT', T.movement_index, 2.75, COL.violet]];
-    const rings = [];
+    // flat concentric rings (like activity rings), each starting at 12 o'clock and going clockwise, with a 0-100 scale
+    const v = makeView(host, { cam: [0, -.9, 7.6], fov: 40, minD: 3, maxD: 16, spin: false, fog: .01, target: [0, 0, 0], narrow: 1 }), sc = v.scene;
+    const T = A.T, defs = [['readiness', 'READINESS', A.readiness, 1.15, LEVEL_COL[A.level]], ['sleep_score', 'SLEEP', T.sleep_score, 1.6, COL.cyan], ['recovery_index', 'RECOVERY', T.recovery_index, 2.05, COL.mid], ['movement_index', 'MOVEMENT', T.movement_index, 2.5, COL.violet]];
+    const W_ = .26, rings = [], tilt = new THREE.Group(); tilt.rotation.x = -.22; sc.add(tilt);
+    const angOf = (f) => Math.PI / 2 - f * Math.PI * 2; // 0 at 12 o'clock, clockwise
     function setArc(R, val) {
-      [R.arc, R.tip].forEach((o) => { if (o) { R.g.remove(o); o.geometry && o.geometry.dispose(); o.material.dispose(); } }); R.arc = R.tip = null;
-      if (!num(val)) return; const f = clamp(val, 0, 100) / 100;
-      R.arc = new THREE.Mesh(new THREE.TorusGeometry(R.r, .045, 8, 200, Math.max(.001, Math.PI * 2 * f)), new THREE.MeshBasicMaterial({ color: R.color, transparent: true, opacity: .95 })); R.g.add(R.arc);
-      R.tip = new THREE.Sprite(new THREE.SpriteMaterial({ map: dotTexture(), color: R.color, transparent: true, depthWrite: false, blending: BLEND })); R.tip.position.set(Math.cos(Math.PI * 2 * f) * R.r, Math.sin(Math.PI * 2 * f) * R.r, 0); R.tip.scale.set(.35, .35, 1); R.g.add(R.tip);
+      [R.arc, R.cap].forEach((o) => { if (o) { R.g.remove(o); o.geometry && o.geometry.dispose(); o.material.dispose(); } }); R.arc = R.cap = null;
+      if (!num(val)) return; const f = clamp(val, 0, 100) / 100, th = Math.max(.001, Math.PI * 2 * f);
+      R.arc = new THREE.Mesh(new THREE.RingGeometry(R.r - W_ / 2, R.r + W_ / 2, 160, 1, angOf(f), th), new THREE.MeshBasicMaterial({ color: R.color, side: THREE.DoubleSide })); R.arc.position.z = .002; R.g.add(R.arc);
+      R.cap = new THREE.Mesh(new THREE.CircleGeometry(W_ / 2, 24), new THREE.MeshBasicMaterial({ color: R.color })); const a_ = angOf(f); R.cap.position.set(Math.cos(a_) * R.r, Math.sin(a_) * R.r, .003); R.g.add(R.cap);
     }
     defs.forEach(([k, name, val, r, color], i) => {
-      const g = new THREE.Group(); g.rotation.x = Math.PI / 2 + (i - 1.5) * .16; g.rotation.y = (i - 1.5) * .12;
-      g.add(new THREE.Mesh(new THREE.TorusGeometry(r, .012, 6, 160), new THREE.MeshBasicMaterial({ color: COL.dim, transparent: true, opacity: .6 })));
-      for (let t = 0; t < 20; t++) { const a_ = t / 20 * Math.PI * 2; g.add(new THREE.Line(lineGeo([[Math.cos(a_) * (r - .06), Math.sin(a_) * (r - .06), 0], [Math.cos(a_) * (r + .06), Math.sin(a_) * (r + .06), 0]]), new THREE.LineBasicMaterial({ color: COL.dim }))); }
-      sc.add(g); const R = { g, r, color, name, sp: (i % 2 ? -1 : 1) * (.05 + i * .02) }; setArc(R, val); rings.push(R);
+      const g = new THREE.Group(); tilt.add(g);
+      g.add(new THREE.Mesh(new THREE.RingGeometry(r - W_ / 2, r + W_ / 2, 160), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: LIGHT ? .16 : .2, side: THREE.DoubleSide })));
+      const R = { g, r, color, name }; setArc(R, val); rings.push(R);
+      // name and value at the start of each ring, to the left of 12 o'clock, so nothing sits on the arcs
+      const lab = label(name.charAt(0) + name.slice(1).toLowerCase() + '  ' + (num(val) ? Math.round(val) : '-'), 'ringlab'); lab.position.set(-.08, r, .01); lab.element.style.color = color; g.add(lab); R.lab = lab;
     });
-    const big = label(A.readiness == null ? '--' : String(A.readiness), 'core-num'); sc.add(big);
+    // scale: ticks every 10, numbered every 25, just outside the outer ring
+    const R4 = 2.5 + W_ / 2 + .06, tk = [];
+    for (let q = 0; q < 100; q += 5) { const a_ = angOf(q / 100), long_ = q % 25 === 0; tk.push(new THREE.Vector3(Math.cos(a_) * R4, Math.sin(a_) * R4, 0), new THREE.Vector3(Math.cos(a_) * (R4 + (long_ ? .2 : .1)), Math.sin(a_) * (R4 + (long_ ? .2 : .1)), 0)); if (long_) { const l = label(String(q === 0 ? '0 / 100' : q), 'tick'); l.position.set(Math.cos(a_) * (R4 + .45), Math.sin(a_) * (R4 + .45), 0); tilt.add(l); } }
+    tilt.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(tk), new THREE.LineBasicMaterial({ color: COL.soft, transparent: true, opacity: .7 })));
+    const big = label(A.readiness == null ? '--' : String(A.readiness), 'core-num'); big.position.set(0, .08, .01); tilt.add(big);
+    const bigSub = label('readiness', 'core-sub'); bigSub.position.set(0, -.42, .01); tilt.add(bigSub);
     const sub = { element: {} };
-    const N = 420, pos = new Float32Array(N * 3); for (let i = 0; i < N; i++) { const r = 3 + Math.random() * 2.5, a_ = Math.random() * Math.PI * 2, y = (Math.random() - .5) * 1.4; pos.set([Math.cos(a_) * r, y, Math.sin(a_) * r], i * 3); }
-    const pg = new THREE.BufferGeometry(); pg.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    const parts = new THREE.Points(pg, new THREE.PointsMaterial({ size: .05, color: COL.cyan, map: dotTexture(), transparent: true, opacity: .6, depthWrite: false, blending: BLEND })); sc.add(parts);
-    let hl = -1, hlT = 0, freeze = false;
+    let hl = -1, hlT = 0;
     v.pulse = (i) => { hl = i; hlT = performance.now() / 1000; };
-    v.tick = (t) => { core.rotation.y = t * .25; core.rotation.x = t * .11; const s_ = 1 + Math.sin(t * 2.2) * .04; inner.scale.set(s_, s_, s_); glow.material.opacity = .4 + Math.sin(t * 2.2) * .12; parts.rotation.y = -t * .03;
-      rings.forEach((R, i) => { if (!still && !freeze) R.g.rotation.z = t * R.sp; const on = i === hl && t - hlT < 6, k = on ? 1 + .07 * Math.abs(Math.sin((t - hlT) * 4)) : 1; R.g.scale.set(k, k, k); if (R.arc) R.arc.material.opacity = hl >= 0 && t - hlT < 6 ? (on ? 1 : .25) : .95; }); };
-    v.freeze = (on) => { freeze = on; if (on) rings.forEach((R) => { R.g.rotation.z = 0; }); };
+    v.tick = (t) => { rings.forEach((R, i) => { const on = i === hl && t - hlT < 6, dim = hl >= 0 && t - hlT < 6 && !on; if (R.arc) { R.arc.material.transparent = true; R.arc.material.opacity = dim ? .25 : 1; } if (R.cap) { R.cap.material.transparent = true; R.cap.material.opacity = dim ? .25 : 1; } R.lab.element.style.opacity = dim ? .35 : 1; const k = on ? 1 + .04 * Math.abs(Math.sin((t - hlT) * 4)) : 1; R.g.scale.set(k, k, 1); }); };
+    v.freeze = () => {};
     // ring key beside the graphic, instead of labels floating over the rings
     const key = h('div', { class: 'hud-leg' }, [h('div', { class: 'gt' }, ['Rings, inside to outside (score out of 100)'])]);
     defs.forEach(([k, name, val], i) => { const sw = h('i', { style: 'background:' + rings[i].color }), vv = h('span', { class: 'rv' }, [num(val) ? String(Math.round(val)) : '-']); key.appendChild(h('div', { style: 'margin:4px 0' }, [sw, name.charAt(0) + name.slice(1).toLowerCase(), vv])); rings[i].sw = sw; rings[i].vv = vv; });
     v.legendEl = key;
     v.setReadiness = (r) => { const lvl = levelOf(r), col = LEVEL_COL[lvl], R = rings[0]; R.color = col; setArc(R, r); R.vv.textContent = String(Math.round(r)); R.sw.style.background = col; big.element.textContent = String(Math.round(r));
-      sub.element.textContent = lvl === 'go' ? 'GREEN LIGHT' : lvl === 'steady' ? 'HOLD STEADY' : 'RECOVER'; [core, inner].forEach((m) => m.material.color.set(col)); glow.material.color.set(col); };
+      R.lab.element.textContent = 'Readiness  ' + Math.round(r); R.lab.element.style.color = col; };
     v.read.textContent = 'Night of ' + H.fmtDay(A.day);
     const r0 = A.readiness, strongest = A.comps.slice().sort((a_, b_) => Math.abs(b_.z) - Math.abs(a_.z))[0];
     v.takeaway = [['Readiness ' + (r0 == null ? '-' : r0) + ': ', readWord(r0) + '.'], strongest ? ['Biggest factor: ', strongest.label + ' at ' + fmtV(strongest.k, strongest.v) + ' against your normal of ' + fmtV(strongest.k, strongest.mu) + '.'] : null].filter(Boolean);
-    v.how = ['The big number is readiness: 50 means last night was a normal night for you. Above 60 is a good night, below 40 a poor one.',
-      'The four rings, from the inside out: readiness, sleep score, recovery and movement. How far each coloured ring goes round is its score out of 100 (full circle = 100).',
+    v.how = ['The number in the middle is readiness: 50 means last night was a normal night for you. Above 60 is a good night, below 40 a poor one.',
+      'Each ring starts at 12 o\u2019clock and runs clockwise; read it against the 0 to 100 scale round the outside. From the inside out: readiness, sleep score, recovery and movement. Each ring\u2019s name and value are written at its start.',
       'Readiness is built from four measures, each compared with your own last 30 days: HRV (40%), resting heart rate (30%), sleep time (15%) and sleep score (15%).'];
 
     // ---- Try it: what-if sliders recompute readiness live
@@ -445,9 +516,9 @@
     v.tour = () => {
       const st = [], order = A.comps.slice().sort((x, y) => y.w - x.w);
       st.push({ say: 'Readiness combines four measures from last night, each compared with your own last thirty days. Let’s build today’s score one measure at a time.',
-        go: () => { v.freeze(false); v.pulse(-1); v.focusSlider(null); A.comps.forEach((c) => v.setInput(c.k, c.v)); v.fly([0, 1.2, 7.2], [0, 0, 0], 1200); }, min: 4000 });
+        go: () => { v.freeze(false); v.pulse(-1); v.focusSlider(null); A.comps.forEach((c) => v.setInput(c.k, c.v)); v.fly([0, -.9, 7.6], [0, 0, 0], 1200); }, min: 4000 });
       st.push({ say: 'First, imagine every measure was exactly your normal. Then readiness would be fifty, right in the middle. Watch the number reset.',
-        go: () => { v.fly([0, .4, 4.6], [0, 0, 0], 1400); }, after: (next) => { let left = order.length; order.forEach((c) => v.animInput(c.k, c.mu, 1800, () => { if (--left === 0) next(); })); }, min: 4000 });
+        go: () => { v.fly([0, -.5, 5.2], [0, 0, 0], 1400); }, after: (next) => { let left = order.length; order.forEach((c) => v.animInput(c.k, c.mu, 1800, () => { if (--left === 0) next(); })); }, min: 4000 });
       order.forEach((c, i) => {
         st.push({ say: () => (i ? 'Readiness is now ' + v.cur + '. ' : 'Readiness is now ' + v.cur + '. ') + (i ? 'Next, ' : 'First, ') + lowerFirst(c.label) + ', which counts for ' + pct(c.w) + ' percent. Your normal is ' + say(c.k, c.mu) + ', and last night it was ' + say(c.k, c.v) + '. ' + dirText(c) + ' Watch the slider and the score.',
           go: () => { v.focusSlider(c.k); order.forEach((q, j) => { if (j < i) v.setInput(q.k, q.v); else if (j > i) v.setInput(q.k, q.mu); }); v.setInput(c.k, c.mu); },
@@ -455,11 +526,11 @@
       });
       st.push({ say: () => 'With all four set to last night, readiness is ' + v.cur + ', today’s score. ' + (levelOf(v.cur) === 'go' ? 'Sixty or more is a green light for a normal or harder session.' : levelOf(v.cur) === 'steady' ? 'Between forty and sixty means train, but hold the intensity steady.' : 'Below forty suggests a recovery day.'),
         go: () => { v.focusSlider(null); }, min: 4500 });
-      st.push({ say: 'The coloured rings show this score and three others out of one hundred. A full circle would be one hundred.', go: () => { v.freeze(true); v.fly([0, 6.5, 2.4], [0, 0, 0], 1600); }, min: 4000 });
+      st.push({ say: 'The rings show this score and three others out of one hundred. Each starts at twelve o\u2019clock and runs clockwise; a full circle would be one hundred. The scale round the outside marks every twenty five.', go: () => { v.freeze(true); v.fly([1.2, -1.2, 7], [0, 0, 0], 1600); }, min: 4000 });
       defs.forEach(([k, name, val], i) => { if (!num(val)) return; st.push({ say: ['The inner ring is readiness, ' + Math.round(val) + '.', 'Next out is your Ultrahuman sleep score, ' + Math.round(val) + '.', 'Then recovery, ' + Math.round(val) + '.', 'The outer ring is movement, ' + Math.round(val) + '.'][i], go: () => v.pulse(i), min: 2600 }); });
       if (hrv) {
         const low = Math.round(hrv.mu - 2 * hrv.sg), high = Math.round(hrv.mu + 1.5 * hrv.sg);
-        st.push({ say: 'One last experiment. HRV moves readiness most. Watch what happens if it drops to ' + low + '.', go: () => { v.pulse(-1); v.freeze(false); v.fly([0, 1.2, 7.2], [0, 0, 0], 1200); v.focusSlider('avg_hrv'); }, after: (next) => v.animInput('avg_hrv', low, 3200, next), min: 4500 });
+        st.push({ say: 'One last experiment. HRV moves readiness most. Watch what happens if it drops to ' + low + '.', go: () => { v.pulse(-1); v.freeze(false); v.fly([0, -.9, 7.6], [0, 0, 0], 1200); v.focusSlider('avg_hrv'); }, after: (next) => v.animInput('avg_hrv', low, 3200, next), min: 4500 });
         st.push({ say: () => 'Readiness falls to ' + v.cur + '. Now up to ' + high + '.', after: (next) => v.animInput('avg_hrv', high, 3200, next), min: 4000 });
         st.push({ say: () => 'Now it reaches ' + v.cur + '. That is how much one night of HRV can move the score. Back to last night.', after: (next) => v.animInput('avg_hrv', hrv.v, 1600, next) });
       }
@@ -473,7 +544,6 @@
   const CL = { x: 'bedtime', y: 'steps', z: 'total_sleep_min', c: 'recovery_index', range: 365 };
   function viewCloud(host, A) {
     const v = makeView(host, { cam: [3.3, 2.3, 3.9], spinSpeed: .45, pickR: .12, minD: 2 }), sc = v.scene;
-    floorGrid(sc, 6, -1.5);
     let data = rows([CL.x, CL.y, CL.z, CL.c]); const lastN = H.dayNum(A.day);
     if (CL.range) data = data.filter((r) => H.dayNum(r.d) > lastN - CL.range);
     if (data.length < 10) { v.read.textContent = 'Not enough days with all four measures. Pick other axes.'; return; }
@@ -487,17 +557,17 @@
     // drop lines to the floor for the last 14 days, and a trail joining them
     const recent = data.filter((r) => H.dayNum(r.d) > lastN - 14), trail = [], extras = new THREE.Group(); sc.add(extras);
     recent.forEach((r) => { const p = [map(CL.x, r[CL.x]), map(CL.y, r[CL.y]), map(CL.z, r[CL.z])]; trail.push(p); });
-    if (trail.length > 1) addLine(extras, trail, COL.cyan, LIGHT ? .35 : .45);
+    
     const last = data[data.length - 1], lp = [map(CL.x, last[CL.x]), map(CL.y, last[CL.y]), map(CL.z, last[CL.z])];
-    const halo = new THREE.Mesh(new THREE.RingGeometry(.16, .2, 32), new THREE.MeshBasicMaterial({ color: COL.ink, side: THREE.DoubleSide, transparent: true })); halo.position.set(...lp); extras.add(halo);
+    const halo = new THREE.Mesh(new THREE.RingGeometry(.075, .1, 32), new THREE.MeshBasicMaterial({ color: COL.ink, side: THREE.DoubleSide, transparent: true })); halo.position.set(...lp); extras.add(halo);
     const tl = label('LATEST ' + H.fmtShort(H.dayNum(last.d)), 'small hot'); tl.position.set(lp[0], lp[1] + .28, lp[2]);
     // axes box
-    const b = 1.5, axL = [[[-b, -b, -b], [b, -b, -b]], [[-b, -b, -b], [-b, b, -b]], [[-b, -b, -b], [-b, -b, b]]].map((s_) => addLine(sc, s_, COL.cyan, .7));
-    const ax = (k, p0, p1, pl) => { sc.add(label(H.MK[k].l, 'axis', pl)); sc.add(label(fmtV(k, R[k][0]), 'tick', p0)); sc.add(label(fmtV(k, R[k][1]), 'tick', p1)); };
-    ax(CL.x, [-b, -b - .18, -b], [b, -b - .18, -b], [0, -b - .42, -b]); ax(CL.y, [-b - .2, -b, -b], [-b - .2, b, -b], [-b - .3, 0, -b]); ax(CL.z, [-b, -b - .18, -b], [-b, -b - .18, b], [-b, -b - .42, 0]);
+    const b = 1.5, tkC = (k) => axTicks(k, R[k][0], R[k][1], (x_) => map(k, x_));
+    const A3 = makeAxes(sc, { x: [-b, b], y: [-b, b], z: [-b, b] }, { x: { ticks: tkC(CL.x), title: H.MK[CL.x].l }, y: { ticks: tkC(CL.y), title: H.MK[CL.y].l }, z: { ticks: tkC(CL.z), title: H.MK[CL.z].l } });
+    const axL = [A3.edges.x, A3.edges.y, A3.edges.z]; v.axes = A3;
     const sel = new THREE.Mesh(new THREE.RingGeometry(.13, .17, 32), new THREE.MeshBasicMaterial({ color: COL.amber, side: THREE.DoubleSide, transparent: true, opacity: 0 })); sc.add(sel);
     const info = (r) => H.fmtDay(r.d) + '  ' + [CL.x, CL.y, CL.z, CL.c].map((k) => H.MK[k].l + ' ' + fmtV(k, r[k])).join(' · ');
-    v.read.textContent = n + ' days. Ring = latest day, line = last 2 weeks. ' + (coarse ? 'Tap a dot for that day.' : 'Hover a dot for that day.');
+    v.read.textContent = n + ' days. Small ring = latest day. ' + (coarse ? 'Tap a dot for that day.' : 'Hover a dot for that day.');
     // what separates the best days from the worst, by the colour measure
     const cv = data.map((r) => r[CL.c]), lo3 = quantile(cv, 1 / 3), hi3 = quantile(cv, 2 / 3), neutral = !better;
     const top = data.filter((r) => (better === -1 ? r[CL.c] <= lo3 : r[CL.c] >= hi3)), bot = data.filter((r) => (better === -1 ? r[CL.c] >= hi3 : r[CL.c] <= lo3));
@@ -512,39 +582,51 @@
     v.takeaway.push(['Latest day: ', H.fmtShort(H.dayNum(last.d)) + ', ' + cn + ' ' + fmtV(CL.c, last[CL.c]) + (last[CL.c] >= hi3 ? ' (top third of days).' : last[CL.c] <= lo3 ? ' (bottom third of days).' : ' (middle third).')]);
     v.legendEl = gradientLegend(H.MK[CL.c].l, fmtV(CL.c, R[CL.c][0]), fmtV(CL.c, R[CL.c][1]), better);
     v.how = ['Every dot is one day from the last ' + (CL.range ? (CL.range === 365 ? 'year' : Math.round(CL.range / 30) + ' months') : 'all your data') + '.',
-      'Three positions, like a room: left to right is ' + lowerFirst(H.MK[CL.x].l) + ', floor to ceiling is ' + lowerFirst(H.MK[CL.y].l) + ', front to back is ' + lowerFirst(H.MK[CL.z].l) + '. The numbers at the ends of the cyan axes are the low and high values.',
+      'Three positions, like a room: left to right is ' + lowerFirst(H.MK[CL.x].l) + ', floor to ceiling is ' + lowerFirst(H.MK[CL.y].l) + ', front to back is ' + lowerFirst(H.MK[CL.z].l) + '. The numbered scales along the edges give each measure\u2019s values.',
       'Colour is ' + lowerFirst(H.MK[CL.c].l) + (neutral ? ': violet low, cyan high.' : ': green good, red poor.') + ' Look for where the green and red dots gather apart: that is what your good and bad days differ on.',
-      'The bright trail joins the last 14 days; the white ring is the latest one. Drag to turn the cloud, scroll to zoom.'];
+      'Behind the dots are three walls with a grid and number scales. Each wall also shows the dots\u2019 shadows, so you can read any wall as an ordinary flat chart of the two measures along it.',
+      'The two large rings mark a typical best day and a typical worst day (the middle of each group). The gap between them is what separates good days from bad. Hover or tap any dot and dashed lines drop to each wall with its exact values.',
+      'The small ring is the latest day. Drag to turn the cloud, scroll to zoom. The walls and scales swap sides as you turn so they stay behind the dots.'];
     // ---- interactive: filter by colour group, flatten to a 2D view, pulse an axis
     const grp = data.map((r) => (top.indexOf(r) >= 0 ? 1 : bot.indexOf(r) >= 0 ? -1 : 0));
-    let filt = 'all';
+    let filt = 'split', shadowsOn = true;
     const visF = new Float32Array(n).fill(1);
     const pos0 = pos.slice(), bgC = new THREE.Color(COL.bg);
-    const paint = () => { const ca = g.attributes.color, pa = g.attributes.position; for (let i = 0; i < n; i++) { const keep = filt === 'all' || (filt === 'best' && grp[i] === 1) || (filt === 'worst' && grp[i] === -1) || (filt === 'split' && grp[i] !== 0), f = keep ? 1 : .1;
-      for (let j = 0; j < 3; j++) { ca.array[i * 3 + j] = bgC.toArray()[j] + (colr0[i * 3 + j] - bgC.toArray()[j]) * f; pa.array[i * 3 + j] = visF[i] ? pos0[i * 3 + j] : (j === 1 ? -999 : 0); } } ca.needsUpdate = true; pa.needsUpdate = true; };
-    v.setFilter = (mode) => { filt = mode; paint(); if (v.fchips) v.fchips.select(mode); };
-    const LOOK = { iso: [[3.3, 2.3, 3.9], [0, 0, 0]], front: [[0, 0, 5.6], [0, 0, 0]], side: [[5.6, 0, 0], [0, 0, 0]], top: [[0, 5.6, .01], [0, 0, 0]] };
+    const paint = () => { const ca = g.attributes.color, pa = g.attributes.position; for (let i = 0; i < n; i++) { const keep = filt === 'all' || (filt === 'best' && grp[i] === 1) || (filt === 'worst' && grp[i] === -1) || (filt === 'split' && grp[i] !== 0), f = keep ? 1 : (filt === 'split' ? .3 : .1);
+      for (let j = 0; j < 3; j++) { ca.array[i * 3 + j] = bgC.toArray()[j] + (colr0[i * 3 + j] - bgC.toArray()[j]) * f; pa.array[i * 3 + j] = visF[i] ? pos0[i * 3 + j] : (j === 1 ? -999 : 0); } } ca.needsUpdate = true; pa.needsUpdate = true; updShadows(); };
+    // shadows: every dot projected flat onto each of the three walls, so each wall reads as an ordinary 2D scatter
+    const shadows = ['x', 'y', 'z'].map((ax) => { const g2 = new THREE.BufferGeometry(); g2.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 3), 3)); g2.setAttribute('color', g.attributes.color); const p2 = new THREE.Points(g2, new THREE.PointsMaterial({ size: .075, vertexColors: true, map: dotTexture(), transparent: true, opacity: LIGHT ? .6 : .5, depthWrite: false })); p2.ax = ax; sc.add(p2); return p2; });
+    function updShadows() { const c_ = A3.cur; if (c_.bx == null) return; const pa = g.attributes.position.array, inset = .012;
+      shadows.forEach((p2) => { p2.visible = shadowsOn; const arr = p2.geometry.attributes.position.array, ax = p2.ax, wallV = ax === 'x' ? c_.bx + Math.sign(-c_.bx) * inset : ax === 'y' ? c_.by + Math.sign(-c_.by) * inset : c_.bz + Math.sign(-c_.bz) * inset, j = ax === 'x' ? 0 : ax === 'y' ? 1 : 2;
+        for (let i = 0; i < n; i++) { if (!visF[i]) { arr[i * 3] = 0; arr[i * 3 + 1] = -999; arr[i * 3 + 2] = 0; continue; } arr[i * 3] = pa[i * 3]; arr[i * 3 + 1] = pa[i * 3 + 1]; arr[i * 3 + 2] = pa[i * 3 + 2]; arr[i * 3 + j] = wallV; }
+        p2.geometry.attributes.position.needsUpdate = true; p2.geometry.attributes.color.needsUpdate = true; }); }
+    A3.onChange = updShadows;
+    v.setShadows = (on) => { shadowsOn = on; updShadows(); if (v.schips) v.schips.select(on ? 'on' : 'off'); };
+    v.setFilter = (mode) => { filt = mode; paint(); if (v.fchips) v.fchips.select(mode); if (typeof showCentres === 'function') showCentres(mode !== 'all'); };
+    const NF = (host.clientWidth || 600) < 600 ? 1.4 : 1, LOOK = { iso: [[3.3 * NF, 2.3 * NF, 3.9 * NF], [0, 0, 0]], front: [[0, 0, 5.6 * NF], [0, 0, 0]], side: [[5.6 * NF, 0, 0], [0, 0, 0]], top: [[0, 5.6 * NF, .01], [0, 0, 0]] };
     v.look = (w) => { v.fly(LOOK[w][0], LOOK[w][1], 1300); if (v.lchips) v.lchips.select(w); };
     let hlAx = -1, hlT = 0; v.pulseAxis = (i) => { hlAx = i; hlT = performance.now() / 1000; };
     const xi = { [CL.x]: 0, [CL.y]: 1, [CL.z]: 2 };
     const nx = H.MK[CL.x].l, ny = H.MK[CL.y].l, nz = H.MK[CL.z].l;
-    v.fchips = chips([['all', 'All days'], ['best', neutral ? 'High ' + cn : 'Best third'], ['worst', neutral ? 'Low ' + cn : 'Worst third'], ['split', 'Best vs worst']], (m) => v.setFilter(m), 'all');
+    v.fchips = chips([['all', 'All days'], ['best', neutral ? 'High ' + cn : 'Best third'], ['worst', neutral ? 'Low ' + cn : 'Worst third'], ['split', 'Best vs worst']], (m) => v.setFilter(m), 'split');
+    v.schips = chips([['on', 'On'], ['off', 'Off']], (x_) => v.setShadows(x_ === 'on'), 'on');
     v.lchips = chips([['iso', '3D'], ['front', nx + ' × ' + ny], ['side', nz + ' × ' + ny], ['top', nx + ' × ' + nz]], (w) => v.look(w), 'iso');
-    v.tryEl = h('div', { class: 'hud-try' }, [h('div', { class: 'hud-sub first' }, ['Try it']), h('p', { class: 'hint' }, ['Show only some days, or look straight along one axis to flatten the cloud into an ordinary 2D chart of the other two.']), h('div', { class: 'st' }, ['Show']), v.fchips, h('div', { class: 'st' }, ['Look along (flat view)']), v.lchips]);
+    v.tryEl = h('div', { class: 'hud-try' }, [h('div', { class: 'hud-sub first' }, ['Try it']), h('p', { class: 'hint' }, ['Show only some days, or look straight along one axis to flatten the cloud into an ordinary 2D chart of the other two.']), h('div', { class: 'st' }, ['Show']), v.fchips, h('div', { class: 'st' }, ['Shadows on the walls']), v.schips, h('div', { class: 'st' }, ['Look along (flat view)']), v.lchips]);
     const lookFor = (k) => (k === CL.z ? 'side' : 'front');
     // ---- lesson: build the chart from one day, then a few, then the year
     const L = new THREE.Group(); L.visible = false; sc.add(L);
     const dBall = new THREE.Mesh(new THREE.SphereGeometry(.075, 24, 14), new THREE.MeshBasicMaterial({ color: COL.ink })), dGlow = new THREE.Sprite(new THREE.SpriteMaterial({ map: dotTexture(), color: COL.ink, transparent: true, depthWrite: false, blending: BLEND })); dGlow.scale.set(.55, .55, 1); L.add(dBall, dGlow);
     const gLine = (c) => { const l = new THREE.Line(lineGeo([[0, 0, 0], [0, 0, 0]]), new THREE.LineDashedMaterial({ color: c, dashSize: .06, gapSize: .05, transparent: true, opacity: .9 })); L.add(l); return l; };
     const gDrop = gLine(COL.amber), gBack = gLine(COL.amber), gSide = gLine(COL.amber);
-    const tX = label('', 'tick hot'), tY = label('', 'tick hot'), tZ = label('', 'tick hot'), tCard = label('', 'card'); L.add(tX, tY, tZ, tCard);
+    const tX = label('', 'tick hot'), tY = label('', 'tick hot'), tZ = label('', 'tick hot'), tCard = label('', 'card'); L.add(tX, tY, tZ, tCard); tX.visible = tY.visible = tZ.visible = false;
     const setLine = (l, a_, b_) => { l.geometry.setFromPoints([new THREE.Vector3(...a_), new THREE.Vector3(...b_)]); l.computeLineDistances(); };
     const D = { x: R[CL.x][0], y: R[CL.y][0], z: R[CL.z][0], c: null, shown: { x: false, y: false, z: false } };
     function placeDemo() {
       const px = map(CL.x, D.x), py = map(CL.y, D.y), pz = map(CL.z, D.z); dBall.position.set(px, py, pz); dGlow.position.set(px, py, pz);
-      setLine(gDrop, [px, py, pz], [px, -b, pz]); setLine(gBack, [px, -b, pz], [px, -b, -b]); setLine(gSide, [px, py, pz], [-b, py, pz]);
+      gDrop.visible = gBack.visible = gSide.visible = false; A3.spike([px, py, pz], { x: D.shown.x ? fmtV(CL.x, D.x) : '', y: D.shown.y ? fmtV(CL.y, D.y) : '', z: D.shown.z ? fmtV(CL.z, D.z) : '' });
+      if (false) setLine(gDrop, [px, py, pz], [px, -b, pz]); setLine(gBack, [px, -b, pz], [px, -b, -b]); setLine(gSide, [px, py, pz], [-b, py, pz]);
       gDrop.visible = D.shown.y; gBack.visible = D.shown.z; gSide.visible = D.shown.y;
-      tX.position.set(px, -b - .3, -b); tX.element.textContent = D.shown.x ? fmtV(CL.x, D.x) : ''; tY.position.set(-b - .35, py, pz); tY.element.textContent = D.shown.y ? fmtV(CL.y, D.y) : ''; tZ.position.set(px, -b - .18, pz); tZ.element.textContent = D.shown.z ? fmtV(CL.z, D.z) : '';
+      if (false) tX.position.set(px, -b - .3, -b); tX.element.textContent = D.shown.x ? fmtV(CL.x, D.x) : ''; tY.position.set(-b - .35, py, pz); tY.element.textContent = D.shown.y ? fmtV(CL.y, D.y) : ''; tZ.position.set(px, -b - .18, pz); tZ.element.textContent = D.shown.z ? fmtV(CL.z, D.z) : '';
       if (D.c != null) { const c = scaleColor((D.c - R[CL.c][0]) / (R[CL.c][1] - R[CL.c][0]), better); dBall.material.color.copy(c); dGlow.material.color.copy(c); } else { dBall.material.color.set(COL.ink); dGlow.material.color.set(COL.ink); }
       tCard.position.set(px, py + .32, pz); }
     function demoStart(r) { D.x = R[CL.x][0]; D.y = R[CL.y][0]; D.z = R[CL.z][0]; D.c = null; D.shown = { x: false, y: false, z: false }; L.visible = true; tCard.element.textContent = H.fmtShort(H.dayNum(r.d)); placeDemo(); }
@@ -555,14 +637,16 @@
     const ring = (c) => { const m = new THREE.Mesh(new THREE.TorusGeometry(.22, .025, 8, 48), new THREE.MeshBasicMaterial({ color: c, transparent: true })); m.visible = false; sc.add(m); return m; };
     const cTop = ring(neutral ? COL.cyan : COL.green), cBot = ring(neutral ? COL.violet : COL.red), cJoin = new THREE.Line(lineGeo([[0, 0, 0], [0, 0, 0]]), new THREE.LineDashedMaterial({ color: COL.ink, dashSize: .08, gapSize: .06 })); cJoin.visible = false; sc.add(cJoin);
     const centre = (G_) => [CL.x, CL.y, CL.z].map((k) => map(k, median(G_.map((r) => r[k]))));
-    const showCentres = (on) => { [cTop, cBot, cJoin].forEach((o) => { o.visible = on; }); if (!on || top.length < 3 || bot.length < 3) return; const a_ = centre(top), b_ = centre(bot); cTop.position.set(...a_); cBot.position.set(...b_); cJoin.geometry.setFromPoints([new THREE.Vector3(...a_), new THREE.Vector3(...b_)]); cJoin.computeLineDistances(); v.animate(900, (e) => { cTop.scale.setScalar(e); cBot.scale.setScalar(e); }); };
-    v.tourEnd = () => { L.visible = false; showCentres(false); visF.fill(1); filt = 'all'; paint(); if (v.fchips) v.fchips.select('all'); extras.visible = true; v.pulseAxis(-1); };
+    const cTopL = label(neutral ? 'High days: typical' : 'Best days: typical', 'small'), cBotL = label(neutral ? 'Low days: typical' : 'Worst days: typical', 'small'); cTopL.element.style.color = neutral ? COL.cyan : COL.green; cBotL.element.style.color = neutral ? COL.violet : COL.red; cTopL.visible = cBotL.visible = false; sc.add(cTopL, cBotL);
+    const showCentres = (on) => { [cTop, cBot, cJoin, cTopL, cBotL].forEach((o) => { o.visible = on; }); if (!on || top.length < 3 || bot.length < 3) return; const a_ = centre(top), b_ = centre(bot); cTop.position.set(...a_); cBot.position.set(...b_); cTopL.position.set(a_[0], a_[1] + .34, a_[2]); cBotL.position.set(b_[0], b_[1] - .34, b_[2]); cJoin.geometry.setFromPoints([new THREE.Vector3(...a_), new THREE.Vector3(...b_)]); cJoin.computeLineDistances(); v.animate(900, (e) => { cTop.scale.setScalar(e); cBot.scale.setScalar(e); }); };
+    v.tourEnd = () => { L.visible = false; A3.spike(null); visF.fill(1); v.setFilter('split'); v.setShadows(true); extras.visible = true; v.pulseAxis(-1); };
+    v.setFilter('split');
     const pickRecent = (G_, not) => { for (let i = data.length - 1; i >= 0; i--) if (G_.indexOf(data[i]) >= 0 && not.indexOf(data[i]) < 0) return data[i]; return null; };
     v.tour = () => {
       const st = [], ex1 = last, ex2 = pickRecent(bot, [ex1]) || data[Math.floor(n / 2)], ex3 = pickRecent(top, [ex1, ex2]) || data[Math.floor(n / 3)], a0 = axes[0];
       const colourWord = (r) => (neutral ? (r[CL.c] >= hi3 ? 'cyan, a high value' : r[CL.c] <= lo3 ? 'violet, a low value' : 'in between') : (top.indexOf(r) >= 0 ? 'green, one of your best days' : bot.indexOf(r) >= 0 ? 'red, one of your worst days' : 'amber, an ordinary day'));
       const cnS = lowerFirst(H.MK[CL.c].l), xnS = lowerFirst(nx), ynS = lowerFirst(ny), znS = lowerFirst(nz);
-      st.push({ say: 'Let’s build this chart from nothing, one day at a time. The white dot in the corner is about to become a single day: ' + H.fmtDay(ex1.d) + '.', go: () => { filt = 'all'; setVis(() => false); extras.visible = false; showCentres(false); demoStart(ex1); v.fly(LOOK.front[0], LOOK.front[1], 1400); v.pulseAxis(-1); }, min: 3000 });
+      st.push({ say: 'Let’s build this chart from nothing, one day at a time. The white dot in the corner is about to become a single day: ' + H.fmtDay(ex1.d) + '.', go: () => { filt = 'all'; v.setShadows(false); setVis(() => false); extras.visible = false; showCentres(false); demoStart(ex1); v.fly(LOOK.front[0], LOOK.front[1], 1400); v.pulseAxis(-1); }, min: 3000 });
       st.push({ say: 'Left to right is ' + xnS + '. That day it was ' + say(CL.x, ex1[CL.x]) + ', so the dot slides right until it sits at ' + say(CL.x, ex1[CL.x]) + ' on the bottom edge.', go: () => { demoStart(ex1); v.pulseAxis(0); }, after: (next) => animDemo('x', ex1[CL.x], 3500, next), min: 4500 });
       st.push({ say: 'Up and down is ' + ynS + '. That day it was ' + say(CL.y, ex1[CL.y]) + ', so the dot rises to that height. The dashed line drops to the floor so you can see where it stands.', go: () => { D.x = ex1[CL.x]; D.shown.x = true; placeDemo(); v.pulseAxis(1); }, after: (next) => animDemo('y', ex1[CL.y], 3500, next), min: 4500 });
       st.push({ say: 'A flat chart only has room for two measures. To add a third, we turn it, so you can see depth.', go: () => { D.x = ex1[CL.x]; D.y = ex1[CL.y]; D.shown.x = D.shown.y = true; placeDemo(); v.pulseAxis(-1); v.fly(LOOK.iso[0], LOOK.iso[1], 2600); }, min: 3200 });
@@ -573,17 +657,18 @@
         after: (next) => { animDemo('x', ex[CL.x], 1800); animDemo('y', ex[CL.y], 1800); animDemo('z', ex[CL.z], 1800, () => { const to = ex[CL.c]; v.animate(900, (e) => { D.c = R[CL.c][0] + (to - R[CL.c][0]) * e; placeDemo(); }, next); }); }, min: 5000 }));
       st.push({ say: 'Every other day is placed in exactly the same way. Here they come, oldest first, a week at a time.', go: () => { L.visible = false; const keep = [ex1, ex2, ex3].map(idxOf); setVis((i) => keep.indexOf(i) >= 0); },
         after: (next) => { const keep = [ex1, ex2, ex3].map(idxOf); v.animate(9000, (e) => { const upto = Math.floor(e * n); setVis((i) => i < upto || keep.indexOf(i) >= 0); }, next); }, min: 9500 });
-      st.push({ say: 'Now there are ' + n + ' dots, one for each day. A crowd like this is hard to read, so let’s split it up by colour.', go: () => { setVis(() => true); extras.visible = false; } });
-      st.push({ say: neutral ? 'These are the days with high ' + cnS + '.' : 'These are only your best days by ' + cnS + ', the top third. Notice roughly where they sit.', go: () => v.setFilter('best'), min: 3500 });
+      st.push({ say: 'Now there are ' + n + ' dots, one for each day. A crowd like this is hard to read in 3D, so here are two ways in.', go: () => { setVis(() => true); extras.visible = false; v.look('iso'); } });
+      st.push({ say: 'First, shadows. Each dot casts a shadow onto the three walls behind it. Each wall is then an ordinary flat chart of the two measures along its edges, with the number scales printed beside it.', go: () => { v.setShadows(true); v.pulseAxis(-1); }, min: 6000 });
+      st.push({ say: 'Second, colour groups. These are only your best days by ' + cnS + ', the top third. Notice roughly where they sit, and where their shadows fall on the walls.', go: () => v.setFilter('best'), min: 4500 });
       st.push({ say: neutral ? 'And these are the days with low ' + cnS + '.' : 'And these are your worst third. Compare where they sit with the green ones.', go: () => v.setFilter('worst'), min: 3500 });
       st.push({ say: 'To compare the two groups, we mark the middle of each. The ' + (neutral ? 'cyan' : 'green') + ' ring is the middle of your ' + (neutral ? 'high' : 'best') + ' days, and the ' + (neutral ? 'violet' : 'red') + ' ring the middle of your ' + (neutral ? 'low' : 'worst') + ' days.', go: () => { v.setFilter('split'); showCentres(true); v.fly(LOOK.iso[0], LOOK.iso[1], 1500); }, min: 4000 });
       if (a0 && Math.abs(a0.e) >= .3) st.push({ say: 'The gap between the two rings is what separates your good days from your bad ones. Looking from this side, the gap is mostly in ' + lowerFirst(H.MK[a0.k].l) + ': ' + say(a0.k, a0.m1) + ' in the middle of your best days, against ' + say(a0.k, a0.m0) + ' for your worst.', go: () => { v.look(lookFor(a0.k)); v.pulseAxis(xi[a0.k]); }, min: 5000 });
       else st.push({ say: 'The two rings sit close together, which means none of these three measures separates your good and bad days much. Pick other measures in the menus above to look for one that does.', go: () => v.look('front') });
-      st.push({ say: 'That is the whole chart: one dot per day, placed by three measures and coloured by a fourth. The bright trail joins your last two weeks. Use the Show and Look along buttons to explore it yourself.', go: () => { showCentres(false); v.setFilter('all'); extras.visible = true; v.look('iso'); v.pulseAxis(-1); } });
+      st.push({ say: 'That is the whole chart: one dot per day, placed by three measures and coloured by a fourth. The small ring is your latest day. Use the Show and Look along buttons to explore it yourself.', go: () => { showCentres(false); v.setFilter('all'); extras.visible = true; v.look('iso'); v.pulseAxis(-1); } });
       return st;
     };
-    v.onPick = (ray) => { const hit = ray.intersectObject(pts)[0]; if (!hit) return; const r = data[hit.index]; sel.position.set(...[0, 1, 2].map((j) => pos[hit.index * 3 + j])); sel.material.opacity = 1; v.read.textContent = info(r); };
-    v.tick = (t) => { halo.lookAt(v.camera.position); sel.lookAt(v.camera.position); const s = 1 + Math.sin(t * 3) * .25; halo.scale.set(s, s, s);
+    v.onPick = (ray) => { const hit = ray.intersectObject(pts)[0]; if (!hit) return; const r = data[hit.index]; sel.position.set(...[0, 1, 2].map((j) => pos[hit.index * 3 + j])); sel.material.opacity = 1; v.read.textContent = info(r); A3.spike([0, 1, 2].map((j) => pos[hit.index * 3 + j]), { x: tickText(CL.x, r[CL.x]), y: tickText(CL.y, r[CL.y]), z: tickText(CL.z, r[CL.z]) }); };
+    v.tick = (t) => { A3.update(v.camera.position); halo.lookAt(v.camera.position); sel.lookAt(v.camera.position); const s = 1 + Math.sin(t * 3) * .25; halo.scale.set(s, s, s);
       axL.forEach((l, i) => { const on = i === hlAx && t - hlT < 8; l.material.color.set(on ? COL.amber : COL.cyan); l.material.opacity = on ? .55 + .45 * Math.abs(Math.sin((t - hlT) * 4)) : .7; }); };
   }
 
@@ -619,17 +704,18 @@
     geo.setAttribute('color', new THREE.BufferAttribute(colors, 3)); geo.computeVertexNormals();
     const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: .55, side: THREE.DoubleSide, depthWrite: false })); sc.add(mesh);
     const wire = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, wireframe: true, transparent: true, opacity: .9 })); sc.add(wire);
-    floorGrid(sc, 4, -1.6);
     // the nights themselves
     const pos = new Float32Array(data.length * 3); data.forEach((r, i) => { pos.set([(clamp((r.x - Rx[0]) / (Rx[1] - Rx[0]), -.05, 1.05) - .5) * size, zmap(r.z), (.5 - clamp((r.y - Ry[0]) / (Ry[1] - Ry[0]), -.05, 1.05)) * size], i * 3); });
     const pg = new THREE.BufferGeometry(); pg.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     const specks = new THREE.Points(pg, new THREE.PointsMaterial({ size: .06, color: COL.ink, map: dotTexture(), transparent: true, opacity: .55, depthWrite: false })); sc.add(specks);
     const hs = size / 2;
     const nm = (k, l) => H.MK[k].l.replace(/ \(day\)$/, '') + (l ? ' the day before' : '');
-    sc.add(label(nm(SF.x, lx), 'axis', [0, -1.75, hs + .35])); sc.add(label(fmtV(SF.x, Rx[0]), 'tick', [-hs, -1.65, hs + .12])); sc.add(label(fmtV(SF.x, Rx[1]), 'tick', [hs, -1.65, hs + .12]));
-    sc.add(label(nm(SF.y, ly), 'axis', [hs + .45, -1.75, 0])); sc.add(label(fmtV(SF.y, Ry[0]), 'tick', [hs + .15, -1.65, hs])); sc.add(label(fmtV(SF.y, Ry[1]), 'tick', [hs + .15, -1.65, -hs]));
-    sc.add(label(H.MK[SF.z].l + ' that night', 'axis hot', [-hs - .2, 1.55, -hs])); addLine(sc, [[-hs, -1.6, -hs], [-hs, 1.3, -hs]], COL.cyan, .6);
-    sc.add(label(fmtV(SF.z, Rz[1]), 'tick', [-hs - .25, zmap(Rz[1]), -hs])); sc.add(label(fmtV(SF.z, Rz[0]), 'tick', [-hs - .25, zmap(Rz[0]), -hs]));
+    const yTop = zmap(Rz[1]) + .25;
+    const A3 = makeAxes(sc, { x: [-hs, hs], y: [-1.6, yTop], z: [-hs, hs] }, {
+      x: { ticks: axTicks(SF.x, Rx[0], Rx[1], (x_) => (clamp((x_ - Rx[0]) / (Rx[1] - Rx[0]), 0, 1) - .5) * size), title: nm(SF.x, lx) },
+      z: { ticks: axTicks(SF.y, Ry[0], Ry[1], (y_) => (.5 - clamp((y_ - Ry[0]) / (Ry[1] - Ry[0]), 0, 1)) * size), title: nm(SF.y, ly) },
+      y: { ticks: axTicks(SF.z, Rz[0], Rz[1], (z_) => zmap(z_), 4), title: H.MK[SF.z].l + ' that night' } });
+    v.axes = A3;
     // best and worst corner of the well-supported part of the surface
     const zn = lowerFirst(H.MK[SF.z].l), xn = lowerFirst(nm(SF.x, lx)), yn = lowerFirst(nm(SF.y, ly)), zsd = Math.sqrt(variance(data.map((r) => r.z), mean(data.map((r) => r.z)))) || 1;
     v.takeaway = [];
@@ -642,7 +728,7 @@
       const a = side(lo_), b = side(hi_); if (a == null || b == null) return; const d = b - a, small = Math.abs(d) < zsd * .2;
       v.takeaway.push([name.charAt(0).toUpperCase() + name.slice(1) + ' alone: ', 'going from low (' + fmtV(k, R_[0] + (R_[1] - R_[0]) * .125) + ') to high (' + fmtV(k, R_[0] + (R_[1] - R_[0]) * .875) + ') goes with ' + zn + ' ' + fmtDiff(SF.z, d) + (small ? ', a small difference.' : '.')]); });
     v.legendEl = gradientLegend(H.MK[SF.z].l + ' (height and colour)', fmtV(SF.z, Rz[0]), fmtV(SF.z, Rz[1]), better);
-    v.how = ['The floor is a map of two things: ' + xn + ' runs along one edge, ' + yn + ' along the other (low and high values are printed at the corners).',
+    v.how = ['The floor is a map of two things: ' + xn + ' runs along one edge, ' + yn + ' along the other; the numbered scales along the edges and on the back walls give the values. Hover or tap the sheet and dashed lines drop to each wall with the exact numbers.',
       'For any spot on that map, the height of the sheet is your typical ' + zn + ' on nights with that combination. ' + (better ? 'Higher and greener is ' + (better === -1 ? 'worse' : 'better') + ' here: colour always means good (green) or poor (red).' : ''),
       'Bright parts of the sheet have many real nights behind them. Dim parts have few, so treat them as guesswork. The white specks are the actual nights.',
       'Press Top view to read it flat, like a heat map: then just look where it is greenest.'];
@@ -662,14 +748,14 @@
       const p_ = toScene(S_.X, S_.Y, e.z); mk.position.set(...p_); mkGlow.position.set(...p_); stem.geometry.setFromPoints([new THREE.Vector3(p_[0], -1.6, p_[2]), new THREE.Vector3(...p_)]); mkLab.position.set(p_[0], p_[1] + .3, p_[2]); mkLab.element.textContent = fmtV(SF.z, e.z);
       [[profX, (t) => [Rx[0] + t * (Rx[1] - Rx[0]), S_.Y]], [profY, (t) => [S_.X, Ry[0] + t * (Ry[1] - Ry[0])]]].forEach(([ln, f]) => { const arr = ln.geometry.attributes.position.array; for (let i = 0; i < NP; i++) { const [X_, Y_] = f(i / (NP - 1)), z_ = est(X_, Y_).z; arr.set(toScene(X_, Y_, z_ == null ? Rz[0] : z_).map((q, j) => (j === 1 ? q + .02 : q)), i * 3); } ln.geometry.attributes.position.needsUpdate = true; });
       outEl.innerHTML = ''; outEl.appendChild(h('div', { class: 'big' }, [H.MK[SF.z].l + ' about ' + fmtV(SF.z, e.z)])); outEl.appendChild(h('div', {}, ['With ' + xn + ' at ' + fmtV(SF.x, S_.X) + ' and ' + yn + ' at ' + fmtV(SF.y, S_.Y) + ', based on about ' + Math.round(e.n) + ' similar nights' + (e.n < 3 ? ': too few to trust.' : '.')]));
-      if (sx_) sx_.set(S_.X); if (sy_) sy_.set(S_.Y); v.curZ = e.z; return e; };
+      if (sx_) sx_.set(S_.X); if (sy_) sy_.set(S_.Y); v.curZ = e.z; if (v.axes && mk.visible) v.axes.spike(p_, { x: tickText(SF.x, S_.X), z: tickText(SF.y, S_.Y), y: tickText(SF.z, e.z) }); return e; };
     let sx_ = null, sy_ = null;
     sx_ = slider(nm(SF.x, lx), Rx[0], Rx[1], stepOf(Rx), Rx[0], (x) => fmtV(SF.x, x), (x) => v.setXY(x, S_.Y));
     sy_ = slider(nm(SF.y, ly), Ry[0], Ry[1], stepOf(Ry), Ry[0], (x) => fmtV(SF.y, x), (x) => v.setXY(S_.X, x));
     v.tryEl = h('div', { class: 'hud-try' }, [h('div', { class: 'hud-sub first' }, ['Try it']), h('p', { class: 'hint' }, ['Move the sliders to place the marker anywhere on the map. The cyan line shows what changing ' + xn + ' alone would do; the violet line, ' + yn + ' alone.']), sx_, sy_, outEl]);
     const med = (k) => { const a_ = data.map((r) => r[k]), m_ = median(a_); return m_ <= Math.min(...a_) ? quantile(a_, .75) : m_; }; v.setXY(med('x'), med('y'));
     v.animXY = (X1, Y1, ms, done) => { const X0 = S_.X, Y0 = S_.Y; v.animate(ms, (e) => v.setXY(X0 + (X1 - X0) * e, Y0 + (Y1 - Y0) * e), done); };
-    v.tick = (t) => { const k = 1 + .25 * Math.sin(t * 3); mkGlow.scale.set(.6 * k, .6 * k, 1); };
+    v.tick = (t) => { A3.update(v.camera.position); const k = 1 + .25 * Math.sin(t * 3); mkGlow.scale.set(.6 * k, .6 * k, 1); };
     const best_ = sup.length ? sup.reduce((a_, b_) => ((better === -1 ? -b_.z : b_.z) > (better === -1 ? -a_.z : a_.z) ? b_ : a_)) : null, worst_ = sup.length ? sup.reduce((a_, b_) => ((better === -1 ? -b_.z : b_.z) < (better === -1 ? -a_.z : a_.z) ? b_ : a_)) : null;
     // ---- lesson: from one night on a map, to all nights, to the averaged sheet
     const finalY = new Float32Array(P.count); for (let i = 0; i < P.count; i++) finalY[i] = P.getY(i);
@@ -677,7 +763,7 @@
     const grow = (k) => { for (let i = 0; i < P.count; i++) P.setY(i, flatY + (finalY[i] - flatY) * k); P.needsUpdate = true; };
     const LG = new THREE.Group(); sc.add(LG);
     const markerParts = [mk, mkGlow, stem, profX, profY, mkLab];
-    const showMarker = (on) => markerParts.forEach((o) => { o.visible = on; });
+    const showMarker = (on) => { markerParts.forEach((o) => { o.visible = on; }); if (!on) A3.spike(null); };
     const night = (r, big) => { const g_ = new THREE.Group(), ball = new THREE.Mesh(new THREE.SphereGeometry(big ? .07 : .045, 16, 10), new THREE.MeshBasicMaterial({ color: COL.ink })), st_ = new THREE.Line(lineGeo([[0, 0, 0], [0, 1, 0]]), new THREE.LineBasicMaterial({ color: COL.amber, transparent: true, opacity: .7 })); g_.add(ball, st_); LG.add(g_);
       const lab_ = big ? label('', 'card') : null; if (lab_) g_.add(lab_);
       g_.setAt = (X, Y, z, txt) => { const p_ = toScene(X, Y, z == null ? Rz[0] : z), fy = -1.6, y_ = z == null ? fy : p_[1]; ball.position.set(p_[0], y_, p_[2]); st_.geometry.setFromPoints([new THREE.Vector3(p_[0], fy, p_[2]), new THREE.Vector3(p_[0], y_, p_[2])]); st_.visible = z != null; if (lab_) { lab_.position.set(p_[0], y_ + .3, p_[2]); lab_.element.textContent = txt || ''; } };
@@ -731,7 +817,7 @@
     };
     v.onPick = (ray) => { const hit = ray.intersectObject(mesh)[0]; if (!hit) return; const p = hit.point, gx = p.x / size + .5, gz = p.z / size + .5, X = Rx[0] + gx * (Rx[1] - Rx[0]), Y = Ry[0] + (1 - gz) * (Ry[1] - Ry[0]);
       let n_ = 0, d_ = 0; data.forEach((r) => { const dx = (r.x - X) / bwx, dy = (r.y - Y) / bwy, w = Math.exp(-.5 * (dx * dx + dy * dy)); n_ += w * r.z; d_ += w; });
-      v.read.textContent = H.MK[SF.x].l + ' ' + fmtV(SF.x, X) + ' · ' + H.MK[SF.y].l + ' ' + fmtV(SF.y, Y) + ' → ' + H.MK[SF.z].l + ' ' + fmtV(SF.z, n_ / d_) + '  (about ' + Math.round(d_) + ' similar nights)'; };
+      v.read.textContent = H.MK[SF.x].l + ' ' + fmtV(SF.x, X) + ' · ' + H.MK[SF.y].l + ' ' + fmtV(SF.y, Y) + ' → ' + H.MK[SF.z].l + ' ' + fmtV(SF.z, n_ / d_) + '  (about ' + Math.round(d_) + ' similar nights)'; A3.spike([p.x, p.y, p.z], { x: tickText(SF.x, X), z: tickText(SF.y, Y), y: tickText(SF.z, n_ / d_) }); };
   }
 
   // ---- 4. Timeline terrain: every measure, week by week, as height above or below your normal
@@ -747,7 +833,6 @@
       cols.forEach((n, ci) => { const vals = []; for (let j = 0; j < 7; j++) { const r = S.D[H.dayStr(n + j)]; if (r && num(r[k])) vals.push(r[k]); } if (vals.length < 3) return;
         const m = mean(vals), z = clamp((m - mu) / sg, -2.5, 2.5), signed = better ? z * better : z; cells.push({ k, ri, ci, n, m, z, signed, better }); });
       kst[k] = { mu, better, ri };
-      const lab = label('', 'row'); lab.element.appendChild(Object.assign(document.createElement('span'), { textContent: H.MK[k].l })); lab.position.set(W / 2 + .15, 0, -Dp / 2 + ri * rd + rd / 2); sc.add(lab);
     });
     const geo = new THREE.BoxGeometry(cw * .82, 1, rd * .7); geo.translate(0, .5, 0);
     // opaque, and pushed back slightly so the outline wins: no coincident or re-sorted transparent faces to flicker
@@ -760,7 +845,12 @@
     cells.forEach((c, i) => { inst.getMatrixAt(i, m4); edges.setMatrixAt(i, m4); }); sc.add(edges);
     // base plane, month ticks, trips, events
     const base = new THREE.Mesh(new THREE.PlaneGeometry(W, Dp), new THREE.MeshBasicMaterial({ color: new THREE.Color(COL.dim), transparent: true, opacity: .5, side: THREE.DoubleSide, depthWrite: false })); base.rotation.x = -Math.PI / 2; base.renderOrder = 1; sc.add(base);
-    let lastM = ''; cols.forEach((n, ci) => { const tg = new Date((n + 3) * 864e5).toLocaleDateString('en-GB', { month: 'short', timeZone: 'UTC' }); if (tg !== lastM) { const x = -W / 2 + ci * cw; addLine(sc, [[x, 0, -Dp / 2], [x, 0, Dp / 2 + .2]], COL.cyan, .25); sc.add(label(tg.toUpperCase(), 'tick', [x + .25, 0, Dp / 2 + .45])); lastM = tg; } });
+    // axis box: months along the front, measures along the side, and height as distance from your usual
+    const monthTicks = []; { let lastM = ''; cols.forEach((n, ci) => { const tg = new Date((n + 3) * 864e5).toLocaleDateString('en-GB', { month: 'short', timeZone: 'UTC' }); if (tg !== lastM) { monthTicks.push([-W / 2 + ci * cw, tg]); lastM = tg; } }); }
+    const rowTicks = keys.map((k, ri) => [-Dp / 2 + ri * rd + rd / 2, H.MK[k].l.replace(/ \(1 = yes\)$/, '')]);
+    const sdTicks = [[-1.6, '2 SD worse'], [-.8, '1 SD worse'], [0, 'usual'], [.8, '1 SD better'], [1.6, '2 SD better']];
+    const A3 = makeAxes(sc, { x: [-W / 2, W / 2], y: [-2.05, 2.05], z: [-Dp / 2, Dp / 2] }, { x: { ticks: monthTicks, title: 'Week (a year ago \u2192 now)' }, z: { ticks: rowTicks, title: '' }, y: { ticks: sdTicks, title: 'vs your usual' }, yOpp: true });
+    v.axes = A3;
     (S.trips || []).forEach((t) => { const a = (H.dayNum(t.start_date) - cols[0]) / 7, b = (H.dayNum(t.end_date) - cols[0]) / 7 + 1 / 7; if (b < 0 || a > cols.length) return; const x0 = -W / 2 + Math.max(0, a) * cw, x1 = -W / 2 + Math.min(cols.length, b) * cw;
       const tp = new THREE.Mesh(new THREE.PlaneGeometry(Math.max(.05, x1 - x0), Dp), new THREE.MeshBasicMaterial({ color: COL.amber, transparent: true, opacity: .1, side: THREE.DoubleSide, depthWrite: false })); tp.rotation.x = -Math.PI / 2; tp.position.set((x0 + x1) / 2, .004, 0); tp.renderOrder = 2; sc.add(tp); });
     // scanner sweeping along the weeks
@@ -781,7 +871,7 @@
     const lastW = scored.find((w) => w.ci === cols.length - 1) || scored.find((w) => w.ci === cols.length - 2);
     if (lastW) v.takeaway.push(['Latest full week: ', 'ranks ' + (scored.indexOf(lastW) + 1) + ' of ' + scored.length + ' (1 = best). ' + describe(lastW)]);
     v.legendEl = (() => { const e = h('div', { class: 'hud-leg' }); [[COL.green, 'Rising green: better week than usual'], [COL.red, 'Sinking red: worse than usual'], [COL.cyan, 'Cyan / violet: higher or lower, neither good nor bad'], [COL.amber, 'Amber band: a trip']].forEach(([c, t]) => e.appendChild(h('div', {}, [h('i', { style: 'background:' + c }), t]))); e.appendChild(h('div', { class: 'note' }, ['Bar height = how unusual the week was. A bar 1 grid row tall is about one standard deviation from your usual.'])); return e; })();
-    v.how = ['Each row is one measure; its name is at the right-hand end of the row.', 'Each column is one week: a year ago on the left, this week on the right. Month names run along the front.',
+    v.how = ['Each row is one measure; the names run down the side of the chart, on the edge nearest you.', 'Each column is one week: a year ago on the left, this week on the right. Month names run along the front.',
       'Every bar compares that week with your usual for that measure. Green bars rise when the week was better than usual; red bars sink below the floor when it was worse. The taller the bar, the more unusual the week.',
       'Read down a column to see a whole week at once, or along a row to see one measure through the year. Top view turns it into a flat heat map. Hover a bar for its value.'];
     // ---- interactive: pick a week and/or a measure; everything else dims
@@ -841,6 +931,7 @@
       st.push({ say: 'The bar is the average of those nights: ' + say(hk0, exUp.m) + '. It rises from the line to that height, and it is green because the week was better than usual. The taller the bar, the more unusual the week.',
         go: () => { if (!v.dots) { clearTL(); usualLine(hk0); v.dots = dayDots(exUp); } v.dots.forEach((d) => d.forEach((o) => { o.visible = true; })); },
         after: (next) => { const i = idxCell(exUp); v.animate(2800, (e) => { placeCell(i, e); flush(); }, next); }, min: 5500 });
+      st.push({ say: 'How tall is tall? The scale up the corner of the chart reads from two SD worse, through usual, to two SD better. One SD is how much this measure normally swings from week to week, so a bar past one SD is a properly unusual week.', go: () => { if (v.axes) v.axes.edges.y.material.color.set(COL.amber); }, min: 6000 });
       if (exDn !== exUp && exDn.signed < 0) st.push({ say: 'Here is a worse week, ' + H.fmtDay(H.dayStr(exDn.n)) + '. The nights mostly sat below the line, averaging ' + say(hk0, exDn.m) + ', so the bar sinks under the floor in red.',
         go: () => { clearTL(); usualLine(hk0); showCells((c) => (c === exUp ? 1 : 0)); closeTo(exDn); v.dots = dayDots(exDn); },
         after: (next) => revealDots(v.dots, 350, () => { const i = idxCell(exDn); v.animate(2400, (e) => { placeCell(i, e); flush(); }, next); }), min: 6000 });
@@ -859,11 +950,12 @@
       return st;
     };
     let fly = false, flyT0 = 0; v.toggleFly = () => { fly = !fly; v._flying = fly; flyT0 = performance.now() / 1000; v.controls.autoRotate = false; if (!fly) v.go('home'); return fly; };
-    v.tick = (t) => { const f = ((t * .06) % 1), x = -W / 2 + f * W; scan.position.x = x; wall.position.set(x, 1.1, 0);
+    v.tick = (t) => { A3.update(v.camera.position); const f = ((t * .06) % 1), x = -W / 2 + f * W; scan.position.x = x; wall.position.set(x, 1.1, 0);
       const ci = Math.floor(f * cols.length); if (ci !== v._ci) { v._ci = ci; if (!v._locked) { const here = cells.filter((c) => c.ci === ci); v.read.textContent = 'w/c ' + H.fmtShort(cols[ci]) + '  ' + (here.length ? here.filter((c) => Math.abs(c.z) >= 1).map((c) => H.MK[c.k].l + (c.signed >= 0 ? ' ▲' : ' ▼')).join(' · ') || 'all near normal' : 'no data'); } }
       if (fly) { const ft = (t - flyT0) * .05 % 1, fx = -W / 2 + ft * W; v.camera.position.set(fx - 2.5, 2.2, Dp / 2 + 2.6); v.controls.target.set(fx + 1.5, 0, 0); } };
     v.onPick = (ray) => { const hit = ray.intersectObject(inst)[0]; if (!hit || hit.instanceId == null) return; const c = cells[hit.instanceId]; v._locked = true;
-      v.read.textContent = H.MK[c.k].l + ', w/c ' + H.fmtShort(c.n) + ': ' + fmtV(c.k, c.m) + ' (' + (c.z >= 0 ? '+' : '') + c.z.toFixed(1) + ' SD vs your normal)'; setTimeout(() => { v._locked = false; }, 4000); };
+      v.read.textContent = H.MK[c.k].l + ', w/c ' + H.fmtShort(c.n) + ': ' + fmtV(c.k, c.m) + ' (' + (c.z >= 0 ? '+' : '') + c.z.toFixed(1) + ' SD vs your normal)'; setTimeout(() => { v._locked = false; }, 4000);
+      const top_ = c.signed >= 0 ? c.hgt + .012 : -c.hgt - .012; A3.spike([colX(c.ci), top_, rowZ(c.ri)], { x: 'w/c ' + H.fmtShort(c.n), z: H.MK[c.k].l, y: (c.signed >= 0 ? '+' : '') + c.signed.toFixed(1) + ' SD' }); };
   }
 
   // ======================================================================
