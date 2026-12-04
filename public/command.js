@@ -69,7 +69,7 @@
     // ---- readiness: last night against your own 30-day normal. 50 = normal, every 15 points is one standard deviation.
     const PARTS = [['avg_hrv', .4, 1, 'HRV'], ['sleep_rhr', .3, -1, 'Resting HR'], ['total_sleep_min', .15, 1, 'Sleep time'], ['sleep_score', .15, 1, 'Sleep score']];
     let wz = 0, ws = 0; const comps = [];
-    PARTS.forEach(([k, w, dir, label]) => { const v = T[k], b = baseline(k, iT); if (!num(v) || !b) return; const z = clamp((v - b.mu) / b.sg, -3, 3) * dir; wz += w * z; ws += w; comps.push({ k, label, v, mu: b.mu, z, w }); });
+    PARTS.forEach(([k, w, dir, label]) => { const v = T[k], b = baseline(k, iT); if (!num(v) || !b) return; const z = clamp((v - b.mu) / b.sg, -3, 3) * dir; wz += w * z; ws += w; comps.push({ k, label, v, mu: b.mu, sg: b.sg, dir, z, w }); });
     const readiness = ws ? clamp(Math.round(50 + 15 * wz / ws), 0, 100) : null;
     const level = readiness == null ? 'steady' : readiness >= 60 ? 'go' : readiness >= 40 ? 'steady' : 'recover';
 
@@ -294,6 +294,11 @@
     };
     renderer.domElement.addEventListener('pointerup', (e) => { if (downAt && Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) < 6) pick(e, false); downAt = null; });
     if (!coarse) renderer.domElement.addEventListener('pointermove', (e) => { if (e.buttons === 0) pick(e, true); });
+    v.anims = [];
+    const ease = (k) => (k < .5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2);
+    v.animate = (ms, fn, done) => { v.anims.push({ t0: performance.now(), ms: Math.max(1, ms), fn, done }); };
+    v.fly = (pos, tgt, ms) => { controls.autoRotate = false; const p0 = camera.position.clone(), t0 = controls.target.clone(), p1 = new THREE.Vector3(...pos), t1 = new THREE.Vector3(...tgt); v.anims = v.anims.filter((a) => !a.cam); const a = { t0: performance.now(), ms: ms || 1200, cam: true, fn: (k) => { camera.position.lerpVectors(p0, p1, k); controls.target.lerpVectors(t0, t1, k); } }; v.anims.push(a); };
+    v.runAnims = () => { if (!v.anims.length) return; const now = performance.now(); v.anims = v.anims.filter((a) => { const k = Math.min(1, (now - a.t0) / a.ms); a.fn(ease(k)); if (k >= 1) { if (a.done) a.done(); return false; } return true; }); };
     v.go = (name) => { const pr = name === 'top' && v.top ? v.top() : v.home; if (!pr) return; controls.autoRotate = false; camera.position.copy(pr.p); controls.target.copy(pr.t); camera.updateProjectionMatrix(); controls.update(); };
     v.resize = () => { const w = W(), hh = Hh(); renderer.setSize(w, hh); labels.setSize(w, hh); camera.aspect = w / hh; camera.updateProjectionMatrix(); };
     v.dispose = () => { v.alive = false; controls.dispose(); scene.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) [].concat(o.material).forEach((m) => { if (m.map) m.map.dispose(); m.dispose(); }); }); renderer.dispose(); renderer.forceContextLoss && renderer.forceContextLoss(); };
@@ -319,7 +324,7 @@
   function floorGrid(scene, size, y) { const g = new THREE.GridHelper(size, size * 2, 0x1d4656, 0x0d2530); g.position.y = y; g.material.transparent = true; g.material.opacity = .55; scene.add(g); return g; }
   function loop() {
     requestAnimationFrame(loop); if (!visible || document.hidden) return; const t = performance.now() / 1000;
-    views.forEach((v) => { if (!v.alive || v.onScreen === false) return; v.controls.update(); if (v.tick) v.tick(t); v.renderer.render(v.scene, v.camera); v.labels.render(v.scene, v.camera); });
+    views.forEach((v) => { if (!v.alive || v.onScreen === false) return; v.runAnims(); v.controls.update(); if (v.tick) v.tick(t); v.renderer.render(v.scene, v.camera); v.labels.render(v.scene, v.camera); });
   }
   let looping = false;
   function clearViews() { views.splice(0).forEach((v) => { v.io.disconnect(); v.dispose(); }); }
@@ -328,6 +333,21 @@
     const g = better === 1 ? [COL.red, COL.amber, COL.green] : better === -1 ? [COL.green, COL.amber, COL.red] : [COL.violet, COL.cyan];
     return h('div', { class: 'hud-leg' }, [h('div', { class: 'gt' }, [title]), h('div', { class: 'grad', style: 'background:linear-gradient(90deg,' + g.join(',') + ')' }), h('div', { class: 'ends' }, [h('span', {}, [lo]), h('span', {}, [hi])])]);
   }
+  // a labelled slider for the Try it panels
+  function slider(title, min, max, step, val, fmt, onInput, note) {
+    const inp = h('input', { type: 'range', min: String(min), max: String(max), step: String(step), value: String(val), 'aria-label': title });
+    const out = h('span', { class: 'sv' }, [fmt(val)]);
+    const row = h('label', { class: 'hud-sl' }, [h('span', { class: 'st' }, [title]), out, inp, note ? h('span', { class: 'sn' }, [note]) : null]);
+    inp.addEventListener('input', () => { out.textContent = fmt(+inp.value); onInput(+inp.value); });
+    row.set = (x) => { inp.value = String(x); out.textContent = fmt(+inp.value); }; row.inp = inp; return row;
+  }
+  function chips(items, onPick, cur) {
+    const box = h('div', { class: 'hud-chips' }); const bs = items.map(([id, t]) => { const b = h('button', { class: 'hud-chip' + (id === cur ? ' on' : ''), type: 'button' }, [t]); b.addEventListener('click', () => { bs.forEach((x) => x.classList.remove('on')); b.classList.add('on'); onPick(id); }); box.appendChild(b); return b; });
+    box.select = (id) => { items.forEach(([iid], i) => bs[i].classList.toggle('on', iid === id)); }; return box;
+  }
+  const levelOf = (r) => (r >= 60 ? 'go' : r >= 40 ? 'steady' : 'recover');
+  const readWord = (r) => (r == null ? 'not available' : r >= 65 ? 'clearly better than a normal night for you' : r >= 55 ? 'a bit better than normal' : r >= 45 ? 'about normal' : r >= 35 ? 'a bit worse than normal' : 'clearly worse than normal');
+  const say = (k, v) => fmtV(k, v).replace(/ ms$/, ' milliseconds').replace(/ bpm$/, ' beats per minute').replace(/(\d+)h (\d+)m/, '$1 hours $2 minutes').replace(/ pts$/, ' points').replace(/ kg$/, ' kilos');
   // ---- percentile-based axis range, so one odd day does not squash everything
   function axisRange(vals) { const lo = quantile(vals, .02), hi = quantile(vals, .98); return lo === hi ? [lo - 1, hi + 1] : [lo, hi]; }
   function rows(keys, lagMap) {
@@ -337,37 +357,84 @@
 
   // ---- 1. Readiness core
   function viewCore(host, A) {
-    const v = makeView(host, { cam: [0, 1.2, 7.2], fov: 40, minD: 4, maxD: 14, spinSpeed: .9, fog: .02 }), sc = v.scene;
+    const v = makeView(host, { cam: [0, 1.2, 7.2], fov: 40, minD: 3, maxD: 14, spinSpeed: .9, fog: .02 }), sc = v.scene;
     const lc = new THREE.Color(LEVEL_COL[A.level]);
     const core = new THREE.Mesh(new THREE.IcosahedronGeometry(1.05, 1), new THREE.MeshBasicMaterial({ color: lc, wireframe: true, transparent: true, opacity: .55 }));
     const inner = new THREE.Mesh(new THREE.SphereGeometry(.62, 32, 16), new THREE.MeshBasicMaterial({ color: lc, transparent: true, opacity: .18 }));
     const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: dotTexture(), color: lc, transparent: true, opacity: .55, depthWrite: false, blending: THREE.AdditiveBlending })); glow.scale.set(3.4, 3.4, 1);
     sc.add(core, inner, glow);
-    const T = A.T, rings = [['readiness', 'READINESS', A.readiness, 1.7, LEVEL_COL[A.level]], ['sleep_score', 'SLEEP', T.sleep_score, 2.05, COL.cyan], ['recovery_index', 'RECOVERY', T.recovery_index, 2.4, COL.teal], ['movement_index', 'MOVEMENT', T.movement_index, 2.75, COL.violet]];
-    const spin = [];
-    rings.forEach(([k, name, val, r, color], i) => {
+    const T = A.T, defs = [['readiness', 'READINESS', A.readiness, 1.7, LEVEL_COL[A.level]], ['sleep_score', 'SLEEP', T.sleep_score, 2.05, COL.cyan], ['recovery_index', 'RECOVERY', T.recovery_index, 2.4, COL.teal], ['movement_index', 'MOVEMENT', T.movement_index, 2.75, COL.violet]];
+    const rings = [];
+    function setArc(R, val) {
+      [R.arc, R.tip].forEach((o) => { if (o) { R.g.remove(o); o.geometry && o.geometry.dispose(); o.material.dispose(); } }); R.arc = R.tip = null;
+      if (!num(val)) return; const f = clamp(val, 0, 100) / 100;
+      R.arc = new THREE.Mesh(new THREE.TorusGeometry(R.r, .045, 8, 200, Math.max(.001, Math.PI * 2 * f)), new THREE.MeshBasicMaterial({ color: R.color, transparent: true, opacity: .95 })); R.g.add(R.arc);
+      R.tip = new THREE.Sprite(new THREE.SpriteMaterial({ map: dotTexture(), color: R.color, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending })); R.tip.position.set(Math.cos(Math.PI * 2 * f) * R.r, Math.sin(Math.PI * 2 * f) * R.r, 0); R.tip.scale.set(.35, .35, 1); R.g.add(R.tip);
+    }
+    defs.forEach(([k, name, val, r, color], i) => {
       const g = new THREE.Group(); g.rotation.x = Math.PI / 2 + (i - 1.5) * .16; g.rotation.y = (i - 1.5) * .12;
       g.add(new THREE.Mesh(new THREE.TorusGeometry(r, .012, 6, 160), new THREE.MeshBasicMaterial({ color: COL.dim, transparent: true, opacity: .6 })));
-      if (num(val)) { const arc = new THREE.Mesh(new THREE.TorusGeometry(r, .045, 8, 200, Math.PI * 2 * clamp(val, 0, 100) / 100), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: .95 })); g.add(arc);
-        const tip = new THREE.Sprite(new THREE.SpriteMaterial({ map: dotTexture(), color, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending })); const a = Math.PI * 2 * clamp(val, 0, 100) / 100; tip.position.set(Math.cos(a) * r, Math.sin(a) * r, 0); tip.scale.set(.35, .35, 1); g.add(tip); }
-      for (let t = 0; t < 20; t++) { const a = t / 20 * Math.PI * 2; g.add(new THREE.Line(lineGeo([[Math.cos(a) * (r - .06), Math.sin(a) * (r - .06), 0], [Math.cos(a) * (r + .06), Math.sin(a) * (r + .06), 0]]), new THREE.LineBasicMaterial({ color: COL.dim }))); }
+      for (let t = 0; t < 20; t++) { const a_ = t / 20 * Math.PI * 2; g.add(new THREE.Line(lineGeo([[Math.cos(a_) * (r - .06), Math.sin(a_) * (r - .06), 0], [Math.cos(a_) * (r + .06), Math.sin(a_) * (r + .06), 0]]), new THREE.LineBasicMaterial({ color: COL.dim }))); }
       const la = Math.PI * (1.0 + i * .36), lab = label(name + ' ' + (num(val) ? Math.round(val) : '-'), 'small'); lab.position.set(Math.cos(la) * (r + .22), Math.sin(la) * (r + .22), 0); g.add(lab);
-      sc.add(g); spin.push([g, (i % 2 ? -1 : 1) * (.05 + i * .02)]);
+      sc.add(g); const R = { g, r, color, name, lab, sp: (i % 2 ? -1 : 1) * (.05 + i * .02) }; setArc(R, val); rings.push(R);
     });
     const big = label(A.readiness == null ? '--' : String(A.readiness), 'core-num'); sc.add(big);
     const sub = label(A.level === 'go' ? 'GREEN LIGHT' : A.level === 'steady' ? 'HOLD STEADY' : 'RECOVER', 'core-sub'); sub.position.set(0, -.55, 0); sc.add(sub);
-    // drifting particles
-    const N = 420, pos = new Float32Array(N * 3); for (let i = 0; i < N; i++) { const r = 3 + Math.random() * 2.5, a = Math.random() * Math.PI * 2, y = (Math.random() - .5) * 1.4; pos.set([Math.cos(a) * r, y, Math.sin(a) * r], i * 3); }
+    const N = 420, pos = new Float32Array(N * 3); for (let i = 0; i < N; i++) { const r = 3 + Math.random() * 2.5, a_ = Math.random() * Math.PI * 2, y = (Math.random() - .5) * 1.4; pos.set([Math.cos(a_) * r, y, Math.sin(a_) * r], i * 3); }
     const pg = new THREE.BufferGeometry(); pg.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     const parts = new THREE.Points(pg, new THREE.PointsMaterial({ size: .05, color: COL.cyan, map: dotTexture(), transparent: true, opacity: .6, depthWrite: false, blending: THREE.AdditiveBlending })); sc.add(parts);
-    v.tick = (t) => { core.rotation.y = t * .25; core.rotation.x = t * .11; const s = 1 + Math.sin(t * 2.2) * .04; inner.scale.set(s, s, s); glow.material.opacity = .4 + Math.sin(t * 2.2) * .12; parts.rotation.y = -t * .03; if (!still) spin.forEach(([g, sp]) => { g.rotation.z = t * sp; }); };
+    let hl = -1, hlT = 0, freeze = false;
+    v.pulse = (i) => { hl = i; hlT = performance.now() / 1000; };
+    v.tick = (t) => { core.rotation.y = t * .25; core.rotation.x = t * .11; const s_ = 1 + Math.sin(t * 2.2) * .04; inner.scale.set(s_, s_, s_); glow.material.opacity = .4 + Math.sin(t * 2.2) * .12; parts.rotation.y = -t * .03;
+      rings.forEach((R, i) => { if (!still && !freeze) R.g.rotation.z = t * R.sp; const on = i === hl && t - hlT < 6, k = on ? 1 + .07 * Math.abs(Math.sin((t - hlT) * 4)) : 1; R.g.scale.set(k, k, k); if (R.arc) R.arc.material.opacity = hl >= 0 && t - hlT < 6 ? (on ? 1 : .25) : .95; }); };
+    v.freeze = (on) => { freeze = on; if (on) rings.forEach((R) => { R.g.rotation.z = 0; }); };
+    v.setReadiness = (r) => { const lvl = levelOf(r), col = LEVEL_COL[lvl], R = rings[0]; R.color = col; setArc(R, r); R.lab.element.textContent = 'READINESS ' + Math.round(r); big.element.textContent = String(Math.round(r));
+      sub.element.textContent = lvl === 'go' ? 'GREEN LIGHT' : lvl === 'steady' ? 'HOLD STEADY' : 'RECOVER'; [core, inner].forEach((m) => m.material.color.set(col)); glow.material.color.set(col); };
     v.read.textContent = 'Night of ' + H.fmtDay(A.day);
-    const r = A.readiness, word = r == null ? 'not available' : r >= 65 ? 'clearly better than a normal night for you' : r >= 55 ? 'a bit better than normal' : r >= 45 ? 'about normal' : r >= 35 ? 'a bit worse than normal' : 'clearly worse than normal';
-    const strongest = A.comps.slice().sort((a, b) => Math.abs(b.z) - Math.abs(a.z))[0];
-    v.takeaway = [['Readiness ' + (r == null ? '-' : r) + ': ', word + '.'], strongest ? ['Biggest factor: ', strongest.label + ' at ' + fmtV(strongest.k, strongest.v) + ' against your normal of ' + fmtV(strongest.k, strongest.mu) + '.'] : null].filter(Boolean);
+    const r0 = A.readiness, strongest = A.comps.slice().sort((a_, b_) => Math.abs(b_.z) - Math.abs(a_.z))[0];
+    v.takeaway = [['Readiness ' + (r0 == null ? '-' : r0) + ': ', readWord(r0) + '.'], strongest ? ['Biggest factor: ', strongest.label + ' at ' + fmtV(strongest.k, strongest.v) + ' against your normal of ' + fmtV(strongest.k, strongest.mu) + '.'] : null].filter(Boolean);
     v.how = ['The big number is readiness: 50 means last night was a normal night for you. Above 60 is a good night, below 40 a poor one.',
       'The four rings, from the inside out: readiness, sleep score, recovery and movement. How far each coloured ring goes round is its score out of 100 (full circle = 100).',
-      'The bars underneath show what readiness is made of: each measure against your own 30-day normal. Green to the right is better than normal, red to the left is worse.'];
+      'Readiness is built from four measures, each compared with your own last 30 days: HRV (40%), resting heart rate (30%), sleep time (15%) and sleep score (15%).'];
+
+    // ---- Try it: what-if sliders recompute readiness live
+    const state = {}; A.comps.forEach((c) => { state[c.k] = c.v; });
+    const out = h('div', { class: 'hud-tryout' }), sl = {};
+    function recompute() {
+      let wz = 0, ws = 0; const bits = [];
+      A.comps.forEach((c) => { const z = clamp((state[c.k] - c.mu) / c.sg, -3, 3) * c.dir; wz += c.w * z; ws += c.w; bits.push([c, z]); });
+      if (!ws) return; const r = clamp(Math.round(50 + 15 * wz / ws), 0, 100); v.setReadiness(r);
+      out.innerHTML = ''; out.appendChild(h('div', { class: 'big ' + levelOf(r) }, ['Readiness ' + r])); out.appendChild(h('div', {}, [readWord(r).charAt(0).toUpperCase() + readWord(r).slice(1) + '.']));
+      const ul_ = h('div', { class: 'contrib' }); bits.forEach(([c, z]) => { const pts = 15 * c.w * z / ws; ul_.appendChild(h('span', { class: pts >= .5 ? 'up' : pts <= -.5 ? 'dn' : '' }, [c.label + ' ' + (pts >= 0 ? '+' : '') + Math.round(pts)])); }); out.appendChild(ul_);
+      v.cur = r; return r;
+    }
+    const tryEl = h('div', { class: 'hud-try' }, [h('div', { class: 'hud-sub first' }, ['Try it: change last night']), h('p', { class: 'hint' }, ['Each slider starts at last night’s value, with your normal written underneath. Drag one to see how that measure moves readiness and the inner ring.'])]);
+    A.comps.forEach((c) => { const step = c.k === 'total_sleep_min' ? 5 : 1, lo = Math.floor((c.mu - 3 * c.sg) / step) * step, hi = Math.ceil((c.mu + 3 * c.sg) / step) * step;
+      sl[c.k] = slider(c.label, Math.max(0, lo), hi, step, c.v, (x) => fmtV(c.k, x), (x) => { state[c.k] = x; recompute(); }, 'normal ' + fmtV(c.k, c.mu) + (c.dir < 0 ? ', lower is better' : ', higher is better')); tryEl.appendChild(sl[c.k]); });
+    tryEl.appendChild(out);
+    const resetB = h('button', { class: 'hud-btn', type: 'button' }, ['Back to last night']); resetB.addEventListener('click', () => { A.comps.forEach((c) => { state[c.k] = c.v; sl[c.k].set(c.v); }); recompute(); }); tryEl.appendChild(resetB);
+    v.tryEl = tryEl; if (A.comps.length) recompute();
+    v.setInput = (k, x) => { state[k] = x; if (sl[k]) sl[k].set(x); return recompute(); };
+    v.animInput = (k, to, ms, done) => { const from = state[k], c = A.comps.find((q) => q.k === k), step = k === 'total_sleep_min' ? 5 : 1; v.animate(ms, (e) => v.setInput(k, Math.round((from + (to - from) * e) / step) * step), done); };
+
+    // ---- walkthrough
+    const hrv = A.comps.find((c) => c.k === 'avg_hrv');
+    v.tour = () => {
+      const st = [];
+      st.push({ say: 'This is your readiness core. It sums up how last night compares with your own normal, so you can decide how hard to train today.', go: () => { v.freeze(false); v.fly([0, 1.2, 7.2], [0, 0, 0], 1200); } });
+      st.push({ say: 'The big number in the middle is readiness. Today it is ' + (r0 == null ? 'not available' : r0) + '. Fifty means a completely normal night for you. Above sixty is a good night. Below forty is a poor one.', go: () => { v.fly([0, .3, 4.4], [0, 0, 0], 1400); } });
+      st.push({ say: 'The rings show four scores out of one hundred. A full circle would be one hundred.', go: () => { v.freeze(true); v.fly([0, 6.5, 2.4], [0, 0, 0], 1500); } });
+      defs.forEach(([k, name, val], i) => { if (!num(val)) return; st.push({ say: ['The inner ring is readiness, at ' + Math.round(val) + '.', 'Next is your Ultrahuman sleep score, ' + Math.round(val) + '.', 'Then recovery, ' + Math.round(val) + '.', 'The outer ring is movement, ' + Math.round(val) + '.'][i], go: () => v.pulse(i) }); });
+      st.push({ say: 'Readiness is built from four measures, each compared with your last thirty days. Heart rate variability counts for forty percent, resting heart rate thirty, and sleep time and sleep score fifteen each.', go: () => { v.pulse(-1); v.freeze(false); v.fly([0, 1.2, 7.2], [0, 0, 0], 1200); } });
+      if (hrv) {
+        const low = Math.round(hrv.mu - 2 * hrv.sg), high = Math.round(hrv.mu + 1.5 * hrv.sg);
+        st.push({ say: 'Last night your HRV was ' + say('avg_hrv', hrv.v) + ', against a normal of ' + say('avg_hrv', hrv.mu) + '. Watch what happens to readiness if HRV drops to ' + low + '.', go: () => {}, after: (next) => v.animInput('avg_hrv', low, 3000, next), min: 3400 });
+        st.push({ say: () => 'Readiness falls to ' + v.cur + ', which would mean ' + (levelOf(v.cur) === 'recover' ? 'a recovery day.' : 'holding back today.') + ' Now watch it rise as HRV goes up to ' + high + '.', after: (next) => v.animInput('avg_hrv', high, 3000, next), min: 3400 });
+        st.push({ say: () => 'With HRV at ' + high + ', readiness reaches ' + v.cur + '. That is how much one good or bad night of HRV can move it. Now back to last night.', after: (next) => v.animInput('avg_hrv', hrv.v, 1600, next) });
+      }
+      st.push({ say: 'Use the sliders in the Try it panel to change any of the four measures yourself, and see how the score and the rings respond.' });
+      return st;
+    };
   }
 
   // ---- 2. Day cloud
@@ -384,6 +451,7 @@
     const n = data.length, pos = new Float32Array(n * 3), colr = new Float32Array(n * 3), better = H.MK[CL.c].better || 0;
     data.forEach((r, i) => { pos.set([map(CL.x, r[CL.x]), map(CL.y, r[CL.y]), map(CL.z, r[CL.z])], i * 3); const c = scaleColor((r[CL.c] - R[CL.c][0]) / (R[CL.c][1] - R[CL.c][0]), better); colr.set([c.r, c.g, c.b], i * 3); });
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.BufferAttribute(colr, 3));
+    const colr0 = colr.slice();
     const pts = new THREE.Points(g, new THREE.PointsMaterial({ size: .13, vertexColors: true, map: dotTexture(), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending })); sc.add(pts);
     // drop lines to the floor for the last 14 days, and a trail joining them
     const recent = data.filter((r) => H.dayNum(r.d) > lastN - 14), trail = [];
@@ -393,7 +461,7 @@
     const halo = new THREE.Mesh(new THREE.RingGeometry(.16, .2, 32), new THREE.MeshBasicMaterial({ color: COL.ink, side: THREE.DoubleSide, transparent: true })); halo.position.set(...lp); sc.add(halo);
     const tl = label('LATEST ' + H.fmtShort(H.dayNum(last.d)), 'small hot'); tl.position.set(lp[0], lp[1] + .28, lp[2]); sc.add(tl);
     // axes box
-    const b = 1.5; [[[-b, -b, -b], [b, -b, -b]], [[-b, -b, -b], [-b, b, -b]], [[-b, -b, -b], [-b, -b, b]]].forEach((s) => addLine(sc, s, COL.cyan, .7));
+    const b = 1.5, axL = [[[-b, -b, -b], [b, -b, -b]], [[-b, -b, -b], [-b, b, -b]], [[-b, -b, -b], [-b, -b, b]]].map((s_) => addLine(sc, s_, COL.cyan, .7));
     const ax = (k, p0, p1, pl) => { sc.add(label(H.MK[k].l, 'axis', pl)); sc.add(label(fmtV(k, R[k][0]), 'tick', p0)); sc.add(label(fmtV(k, R[k][1]), 'tick', p1)); };
     ax(CL.x, [-b, -b - .18, -b], [b, -b - .18, -b], [0, -b - .42, -b]); ax(CL.y, [-b - .2, -b, -b], [-b - .2, b, -b], [-b - .3, 0, -b]); ax(CL.z, [-b, -b - .18, -b], [-b, -b - .18, b], [-b, -b - .42, 0]);
     const sel = new THREE.Mesh(new THREE.RingGeometry(.13, .17, 32), new THREE.MeshBasicMaterial({ color: COL.amber, side: THREE.DoubleSide, transparent: true, opacity: 0 })); sc.add(sel);
@@ -416,8 +484,36 @@
       'Three positions, like a room: left to right is ' + lowerFirst(H.MK[CL.x].l) + ', floor to ceiling is ' + lowerFirst(H.MK[CL.y].l) + ', front to back is ' + lowerFirst(H.MK[CL.z].l) + '. The numbers at the ends of the cyan axes are the low and high values.',
       'Colour is ' + lowerFirst(H.MK[CL.c].l) + (neutral ? ': violet low, cyan high.' : ': green good, red poor.') + ' Look for where the green and red dots gather apart: that is what your good and bad days differ on.',
       'The bright trail joins the last 14 days; the white ring is the latest one. Drag to turn the cloud, scroll to zoom.'];
+    // ---- interactive: filter by colour group, flatten to a 2D view, pulse an axis
+    const grp = data.map((r) => (top.indexOf(r) >= 0 ? 1 : bot.indexOf(r) >= 0 ? -1 : 0));
+    let filt = 'all';
+    v.setFilter = (mode) => { filt = mode; const ca = g.attributes.color; for (let i = 0; i < n; i++) { const keep = mode === 'all' || (mode === 'best' && grp[i] === 1) || (mode === 'worst' && grp[i] === -1) || (mode === 'split' && grp[i] !== 0); const f = keep ? 1 : .06; ca.array[i * 3] = colr0[i * 3] * f; ca.array[i * 3 + 1] = colr0[i * 3 + 1] * f; ca.array[i * 3 + 2] = colr0[i * 3 + 2] * f; } ca.needsUpdate = true; if (v.fchips) v.fchips.select(mode); };
+    const LOOK = { iso: [[3.3, 2.3, 3.9], [0, 0, 0]], front: [[0, 0, 5.6], [0, 0, 0]], side: [[5.6, 0, 0], [0, 0, 0]], top: [[0, 5.6, .01], [0, 0, 0]] };
+    v.look = (w) => { v.fly(LOOK[w][0], LOOK[w][1], 1300); if (v.lchips) v.lchips.select(w); };
+    let hlAx = -1, hlT = 0; v.pulseAxis = (i) => { hlAx = i; hlT = performance.now() / 1000; };
+    const xi = { [CL.x]: 0, [CL.y]: 1, [CL.z]: 2 };
+    const nx = H.MK[CL.x].l, ny = H.MK[CL.y].l, nz = H.MK[CL.z].l;
+    v.fchips = chips([['all', 'All days'], ['best', neutral ? 'High ' + cn : 'Best third'], ['worst', neutral ? 'Low ' + cn : 'Worst third'], ['split', 'Best vs worst']], (m) => v.setFilter(m), 'all');
+    v.lchips = chips([['iso', '3D'], ['front', nx + ' × ' + ny], ['side', nz + ' × ' + ny], ['top', nx + ' × ' + nz]], (w) => v.look(w), 'iso');
+    v.tryEl = h('div', { class: 'hud-try' }, [h('div', { class: 'hud-sub first' }, ['Try it']), h('p', { class: 'hint' }, ['Show only some days, or look straight along one axis to flatten the cloud into an ordinary 2D chart of the other two.']), h('div', { class: 'st' }, ['Show']), v.fchips, h('div', { class: 'st' }, ['Look along (flat view)']), v.lchips]);
+    const lookFor = (k) => (k === CL.z ? 'side' : 'front');
+    v.tour = () => {
+      const a0 = axes[0], st = [];
+      st.push({ say: 'This is your day cloud. Every dot is one day. Its position comes from three measures, and its colour from a fourth.', go: () => { v.setFilter('all'); v.look('iso'); v.pulseAxis(-1); } });
+      st.push({ say: 'Left to right is ' + lowerFirst(nx) + '. Dots further right had a higher value.', go: () => { v.look('front'); v.pulseAxis(0); } });
+      st.push({ say: 'Up and down is ' + lowerFirst(ny) + '. Higher dots had more.', go: () => v.pulseAxis(1) });
+      st.push({ say: 'Front to back is ' + lowerFirst(nz) + '. Turning to the side shows it.', go: () => { v.look('side'); v.pulseAxis(2); } });
+      st.push({ say: 'Colour is ' + cn + '. ' + (neutral ? 'Cyan is high and violet is low.' : 'Green is a good day, red is a poor one.'), go: () => { v.look('iso'); v.pulseAxis(-1); } });
+      st.push({ say: 'Here are only your ' + (neutral ? 'high ' + cn + ' days.' : 'best ' + cn + ' days, the top third.'), go: () => v.setFilter('best') });
+      st.push({ say: 'And here are your ' + (neutral ? 'low ones.' : 'worst third.') + ' Notice where each group sits.', go: () => v.setFilter('worst') });
+      if (a0 && Math.abs(a0.e) >= .3) st.push({ say: 'Side by side, the clearest difference is ' + lowerFirst(H.MK[a0.k].l) + '. It is typically ' + say(a0.k, a0.m1) + ' on your best days, against ' + say(a0.k, a0.m0) + ' on your worst.', go: () => { v.setFilter('split'); v.look(lookFor(a0.k)); v.pulseAxis(xi[a0.k]); } });
+      else st.push({ say: 'None of these three measures separates your best and worst days much. Pick other measures in the menus above to find one that does.', go: () => { v.setFilter('split'); v.look('front'); } });
+      st.push({ say: 'The white ring is your latest day, and the bright trail joins the last two weeks. Use the Try it controls, or change any of the four measures in the menus.', go: () => { v.setFilter('all'); v.look('iso'); v.pulseAxis(-1); } });
+      return st;
+    };
     v.onPick = (ray) => { const hit = ray.intersectObject(pts)[0]; if (!hit) return; const r = data[hit.index]; sel.position.set(...[0, 1, 2].map((j) => pos[hit.index * 3 + j])); sel.material.opacity = 1; v.read.textContent = info(r); };
-    v.tick = (t) => { halo.lookAt(v.camera.position); sel.lookAt(v.camera.position); const s = 1 + Math.sin(t * 3) * .25; halo.scale.set(s, s, s); };
+    v.tick = (t) => { halo.lookAt(v.camera.position); sel.lookAt(v.camera.position); const s = 1 + Math.sin(t * 3) * .25; halo.scale.set(s, s, s);
+      axL.forEach((l, i) => { const on = i === hlAx && t - hlT < 8; l.material.color.set(on ? COL.amber : COL.cyan); l.material.opacity = on ? .55 + .45 * Math.abs(Math.sin((t - hlT) * 4)) : .7; }); };
   }
 
   // ---- 3. Response surface: how two inputs together line up with an outcome (kernel-smoothed, your data only)
@@ -458,7 +554,7 @@
     const pg = new THREE.BufferGeometry(); pg.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     sc.add(new THREE.Points(pg, new THREE.PointsMaterial({ size: .06, color: COL.ink, map: dotTexture(), transparent: true, opacity: .55, depthWrite: false })));
     const hs = size / 2;
-    const nm = (k, l) => H.MK[k].l.replace(/ \(day\)$/, '') + (l ? ', day before' : '');
+    const nm = (k, l) => H.MK[k].l.replace(/ \(day\)$/, '') + (l ? ' the day before' : '');
     sc.add(label(nm(SF.x, lx), 'axis', [0, -1.75, hs + .35])); sc.add(label(fmtV(SF.x, Rx[0]), 'tick', [-hs, -1.65, hs + .12])); sc.add(label(fmtV(SF.x, Rx[1]), 'tick', [hs, -1.65, hs + .12]));
     sc.add(label(nm(SF.y, ly), 'axis', [hs + .45, -1.75, 0])); sc.add(label(fmtV(SF.y, Ry[0]), 'tick', [hs + .15, -1.65, hs])); sc.add(label(fmtV(SF.y, Ry[1]), 'tick', [hs + .15, -1.65, -hs]));
     sc.add(label(H.MK[SF.z].l + ' that night', 'axis hot', [-hs - .2, 1.55, -hs])); addLine(sc, [[-hs, -1.6, -hs], [-hs, 1.3, -hs]], COL.cyan, .6);
@@ -481,6 +577,44 @@
       'Press Top view to read it flat, like a heat map: then just look where it is greenest.'];
     const hs_ = size / 2; v.top = () => ({ p: new THREE.Vector3(0, 7.2, .01), t: new THREE.Vector3(0, 0, 0) });
     v.read.textContent = data.length + ' nights. ' + (coarse ? 'Tap' : 'Hover') + ' the sheet to read a spot.';
+    // ---- interactive: a marker you move with two sliders, plus the slice through it along each input
+    const est = (X, Y) => { let a_ = 0, b_ = 0; for (let i = 0; i < data.length; i++) { const r = data[i], dx = (r.x - X) / bwx, dy = (r.y - Y) / bwy, w = Math.exp(-.5 * (dx * dx + dy * dy)); a_ += w * r.z; b_ += w; } return { z: b_ > 1e-9 ? a_ / b_ : null, n: b_ }; };
+    const toScene = (X, Y, z) => [(clamp((X - Rx[0]) / (Rx[1] - Rx[0]), 0, 1) - .5) * size, zmap(z), (.5 - clamp((Y - Ry[0]) / (Ry[1] - Ry[0]), 0, 1)) * size];
+    const mk = new THREE.Mesh(new THREE.SphereGeometry(.08, 20, 12), new THREE.MeshBasicMaterial({ color: '#ffffff' })); sc.add(mk);
+    const mkGlow = new THREE.Sprite(new THREE.SpriteMaterial({ map: dotTexture(), color: COL.amber, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending })); mkGlow.scale.set(.6, .6, 1); sc.add(mkGlow);
+    const stem = new THREE.Line(lineGeo([[0, 0, 0], [0, 1, 0]]), new THREE.LineBasicMaterial({ color: COL.amber, transparent: true, opacity: .8 })); sc.add(stem);
+    const NP = 48, mkLine = (color) => { const l = new THREE.Line(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(NP * 3), 3)), new THREE.LineBasicMaterial({ color, transparent: true, opacity: .95 })); sc.add(l); return l; };
+    const profX = mkLine(COL.cyan), profY = mkLine(COL.violet), mkLab = label('', 'small hot'); sc.add(mkLab);
+    const S_ = { X: 0, Y: 0 }, outEl = h('div', { class: 'hud-tryout' });
+    const stepOf = (R_) => { const sp = R_[1] - R_[0]; return sp > 200 ? 5 : sp > 20 ? 1 : sp > 4 ? .25 : .05; };
+    v.setXY = (X, Y) => { S_.X = clamp(X, Rx[0], Rx[1]); S_.Y = clamp(Y, Ry[0], Ry[1]); const e = est(S_.X, S_.Y); if (e.z == null) return e;
+      const p_ = toScene(S_.X, S_.Y, e.z); mk.position.set(...p_); mkGlow.position.set(...p_); stem.geometry.setFromPoints([new THREE.Vector3(p_[0], -1.6, p_[2]), new THREE.Vector3(...p_)]); mkLab.position.set(p_[0], p_[1] + .3, p_[2]); mkLab.element.textContent = fmtV(SF.z, e.z);
+      [[profX, (t) => [Rx[0] + t * (Rx[1] - Rx[0]), S_.Y]], [profY, (t) => [S_.X, Ry[0] + t * (Ry[1] - Ry[0])]]].forEach(([ln, f]) => { const arr = ln.geometry.attributes.position.array; for (let i = 0; i < NP; i++) { const [X_, Y_] = f(i / (NP - 1)), z_ = est(X_, Y_).z; arr.set(toScene(X_, Y_, z_ == null ? Rz[0] : z_).map((q, j) => (j === 1 ? q + .02 : q)), i * 3); } ln.geometry.attributes.position.needsUpdate = true; });
+      outEl.innerHTML = ''; outEl.appendChild(h('div', { class: 'big' }, [H.MK[SF.z].l + ' about ' + fmtV(SF.z, e.z)])); outEl.appendChild(h('div', {}, ['With ' + xn + ' at ' + fmtV(SF.x, S_.X) + ' and ' + yn + ' at ' + fmtV(SF.y, S_.Y) + ', based on about ' + Math.round(e.n) + ' similar nights' + (e.n < 3 ? ': too few to trust.' : '.')]));
+      if (sx_) sx_.set(S_.X); if (sy_) sy_.set(S_.Y); v.curZ = e.z; return e; };
+    let sx_ = null, sy_ = null;
+    sx_ = slider(nm(SF.x, lx), Rx[0], Rx[1], stepOf(Rx), Rx[0], (x) => fmtV(SF.x, x), (x) => v.setXY(x, S_.Y));
+    sy_ = slider(nm(SF.y, ly), Ry[0], Ry[1], stepOf(Ry), Ry[0], (x) => fmtV(SF.y, x), (x) => v.setXY(S_.X, x));
+    v.tryEl = h('div', { class: 'hud-try' }, [h('div', { class: 'hud-sub first' }, ['Try it']), h('p', { class: 'hint' }, ['Move the sliders to place the marker anywhere on the map. The cyan line shows what changing ' + xn + ' alone would do; the violet line, ' + yn + ' alone.']), sx_, sy_, outEl]);
+    const med = (k) => { const a_ = data.map((r) => r[k]), m_ = median(a_); return m_ <= Math.min(...a_) ? quantile(a_, .75) : m_; }; v.setXY(med('x'), med('y'));
+    v.animXY = (X1, Y1, ms, done) => { const X0 = S_.X, Y0 = S_.Y; v.animate(ms, (e) => v.setXY(X0 + (X1 - X0) * e, Y0 + (Y1 - Y0) * e), done); };
+    v.tick = (t) => { const k = 1 + .25 * Math.sin(t * 3); mkGlow.scale.set(.6 * k, .6 * k, 1); };
+    const best_ = sup.length ? sup.reduce((a_, b_) => ((better === -1 ? -b_.z : b_.z) > (better === -1 ? -a_.z : a_.z) ? b_ : a_)) : null, worst_ = sup.length ? sup.reduce((a_, b_) => ((better === -1 ? -b_.z : b_.z) < (better === -1 ? -a_.z : a_.z) ? b_ : a_)) : null;
+    v.tour = () => {
+      const st = [], lo = (R_) => R_[0] + (R_[1] - R_[0]) * .12, hi = (R_) => R_[0] + (R_[1] - R_[0]) * .88, mx = med('x'), my = med('y');
+      st.push({ say: 'This surface shows how two things together line up with your ' + zn + ' that night.', go: () => { v.go('home'); } });
+      st.push({ say: 'Looking down from above, the floor is a map. Left to right is ' + xn + '. Front to back is ' + yn + '.', go: () => { v.fly([0, 7.2, .01], [0, 0, 0], 1500); } });
+      st.push({ say: 'The height of the sheet is your typical ' + zn + ' for each combination. ' + (better ? 'High and green is better. Low and red is worse.' : ''), go: () => { v.fly(v.home.p.toArray(), v.home.t.toArray(), 1500); } });
+      st.push({ say: () => 'The white marker is one combination: ' + xn + ' at ' + say(SF.x, mx) + ' and ' + yn + ' at ' + say(SF.y, my) + '. Your ' + zn + ' there is typically ' + say(SF.z, v.curZ) + '.', after: (next) => v.animXY(mx, my, 1200, next) });
+      st.push({ say: 'Watch the marker as ' + yn + ' goes from low to high, with ' + xn + ' held where it is. It follows the violet line.', after: (next) => v.animXY(mx, lo(Ry), 900, () => v.animXY(mx, hi(Ry), 3600, next)), min: 4800 });
+      const moved = (a_, b_) => (Math.abs(b_ - a_) < zsd * .2 ? 'barely changes: ' + say(SF.z, a_) + ' at the low end, ' + say(SF.z, b_) + ' at the high end. A flat line means that input makes little difference on its own.' : 'goes from ' + say(SF.z, a_) + ' to ' + say(SF.z, b_) + '. The steeper the line, the more that input matters.');
+      st.push({ say: () => zn.charAt(0).toUpperCase() + zn.slice(1) + ' ' + moved(est(mx, lo(Ry)).z, v.curZ) + ' Now ' + xn + ' from low to high, following the cyan line.', after: (next) => v.animXY(lo(Rx), my, 1200, () => v.animXY(hi(Rx), my, 3600, next)), min: 5000 });
+      st.push({ say: () => zn.charAt(0).toUpperCase() + zn.slice(1) + ' ' + moved(est(lo(Rx), my).z, v.curZ) });
+      if (best_) st.push({ say: 'Your best combination: ' + xn + ' near ' + say(SF.x, best_.X) + ' with ' + yn + ' near ' + say(SF.y, best_.Y) + ', giving about ' + say(SF.z, best_.z) + '.', after: (next) => v.animXY(best_.X, best_.Y, 2000, next) });
+      if (worst_) st.push({ say: 'Your worst: ' + xn + ' near ' + say(SF.x, worst_.X) + ' with ' + yn + ' near ' + say(SF.y, worst_.Y) + ', about ' + say(SF.z, worst_.z) + '.', after: (next) => v.animXY(worst_.X, worst_.Y, 2000, next) });
+      st.push({ say: 'Dim parts of the sheet have few real nights behind them, so trust the bright parts most. Drag the sliders to explore, or pick different inputs in the menus.', after: (next) => v.animXY(mx, my, 1500, next) });
+      return st;
+    };
     v.onPick = (ray) => { const hit = ray.intersectObject(mesh)[0]; if (!hit) return; const p = hit.point, gx = p.x / size + .5, gz = p.z / size + .5, X = Rx[0] + gx * (Rx[1] - Rx[0]), Y = Ry[0] + (1 - gz) * (Ry[1] - Ry[0]);
       let n_ = 0, d_ = 0; data.forEach((r) => { const dx = (r.x - X) / bwx, dy = (r.y - Y) / bwy, w = Math.exp(-.5 * (dx * dx + dy * dy)); n_ += w * r.z; d_ += w; });
       v.read.textContent = H.MK[SF.x].l + ' ' + fmtV(SF.x, X) + ' · ' + H.MK[SF.y].l + ' ' + fmtV(SF.y, Y) + ' → ' + H.MK[SF.z].l + ' ' + fmtV(SF.z, n_ / d_) + '  (about ' + Math.round(d_) + ' similar nights)'; };
@@ -493,11 +627,12 @@
     const v = makeView(host, { cam: [0, 7, 11], spinSpeed: .25, maxD: 40, fog: .025, target: [0, 0, 0], spin: false }), sc = v.scene;
     const S = H.S, lastN = H.dayNum(A.calToday), mon = lastN - ((lastN + 3) % 7), cols = []; for (let i = TR.weeks - 1; i >= 0; i--) cols.push(mon - 7 * i);
     const keys = TERRAIN.filter((k) => H.MK[k] && S.dates.some((d) => num(S.D[d][k])));
-    const cw = .34, rd = .62, W = cols.length * cw, Dp = keys.length * rd, cells = [];
+    const cw = .34, rd = .62, W = cols.length * cw, Dp = keys.length * rd, cells = [], kst = {};
     keys.forEach((k, ri) => {
       const all = S.dates.map((d) => S.D[d][k]).filter(num), mu = mean(all), sg = Math.sqrt(variance(all, mu) || 1) || 1, better = H.MK[k].better || (k === 'load' || k === 'lift_sets' ? 1 : 0);
       cols.forEach((n, ci) => { const vals = []; for (let j = 0; j < 7; j++) { const r = S.D[H.dayStr(n + j)]; if (r && num(r[k])) vals.push(r[k]); } if (vals.length < 3) return;
         const m = mean(vals), z = clamp((m - mu) / sg, -2.5, 2.5), signed = better ? z * better : z; cells.push({ k, ri, ci, n, m, z, signed, better }); });
+      kst[k] = { mu, better, ri };
       const lab = label('', 'row'); lab.element.appendChild(Object.assign(document.createElement('span'), { textContent: H.MK[k].l })); lab.position.set(W / 2 + .15, 0, -Dp / 2 + ri * rd + rd / 2); sc.add(lab);
     });
     const geo = new THREE.BoxGeometry(cw * .82, 1, rd * .7); geo.translate(0, .5, 0);
@@ -505,7 +640,7 @@
     const mat = new THREE.MeshBasicMaterial({ polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
     const inst = new THREE.InstancedMesh(geo, mat, Math.max(1, cells.length)); const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3();
     cells.forEach((c, i) => { const hgt = Math.max(.03, Math.abs(c.signed) * .8); p.set(-W / 2 + c.ci * cw + cw / 2, c.signed >= 0 ? .012 : -hgt - .012, -Dp / 2 + c.ri * rd + rd / 2); s.set(1, hgt, 1); m4.compose(p, q, s); inst.setMatrixAt(i, m4);
-      const col = c.better ? (c.signed >= 0 ? new THREE.Color(COL.green) : new THREE.Color(COL.red)) : (c.z >= 0 ? new THREE.Color(COL.cyan) : new THREE.Color(COL.violet)); col.multiplyScalar(.35 + .65 * Math.min(1, Math.abs(c.z) / 2)); inst.setColorAt(i, col); });
+      const col = c.better ? (c.signed >= 0 ? new THREE.Color(COL.green) : new THREE.Color(COL.red)) : (c.z >= 0 ? new THREE.Color(COL.cyan) : new THREE.Color(COL.violet)); col.multiplyScalar(.35 + .65 * Math.min(1, Math.abs(c.z) / 2)); inst.setColorAt(i, col); c.col = col.clone(); });
     if (inst.instanceColor) inst.instanceColor.needsUpdate = true; sc.add(inst);
     const edges = new THREE.InstancedMesh(geo, new THREE.MeshBasicMaterial({ color: COL.cyan, wireframe: true, transparent: true, opacity: .1, depthWrite: false }), Math.max(1, cells.length));
     cells.forEach((c, i) => { inst.getMatrixAt(i, m4); edges.setMatrixAt(i, m4); }); sc.add(edges);
@@ -534,6 +669,41 @@
     v.how = ['Each row is one measure; its name is at the right-hand end of the row.', 'Each column is one week: a year ago on the left, this week on the right. Month names run along the front.',
       'Every bar compares that week with your usual for that measure. Green bars rise when the week was better than usual; red bars sink below the floor when it was worse. The taller the bar, the more unusual the week.',
       'Read down a column to see a whole week at once, or along a row to see one measure through the year. Top view turns it into a flat heat map. Hover a bar for its value.'];
+    // ---- interactive: pick a week and/or a measure; everything else dims
+    const dimC = new THREE.Color();
+    v.highlight = (ci, k) => { cells.forEach((c, i) => { const on = (ci == null || c.ci === ci) && (k == null || c.k === k); dimC.copy(c.col).multiplyScalar(on ? 1 : .14); inst.setColorAt(i, dimC); }); inst.instanceColor.needsUpdate = true; };
+    const colX = (ci) => -W / 2 + ci * cw + cw / 2, rowZ = (ri) => -Dp / 2 + ri * rd + rd / 2;
+    v.focusWeek = (ci) => { const x = colX(ci); v.fly([x + 2.2, 4.2, Dp / 2 + 4.8], [x, 0, 0], 1500); };
+    v.focusRow = (k) => { const z = rowZ(kst[k].ri); v.fly([0, 5.5, z + 7.5], [0, 0, z], 1500); };
+    const weekTable = h('div', { class: 'hud-week' }), selS = { ci: cols.length - 1, k: null };
+    function paintWeek() {
+      const ci = selS.ci; weekTable.innerHTML = ''; weekTable.appendChild(h('div', { class: 'wk' }, ['Week of ' + H.fmtDay(H.dayStr(cols[ci]))]));
+      const tb = h('table', {}); tb.appendChild(h('tr', {}, [h('th', {}, ['Measure']), h('th', {}, ['That week']), h('th', {}, ['Your usual']), h('th', {}, [''])]));
+      keys.forEach((k) => { const c = cells.find((q) => q.ci === ci && q.k === k); if (!c) return; const cls = c.better ? (c.signed >= .5 ? 'up' : c.signed <= -.5 ? 'dn' : '') : '';
+        tb.appendChild(h('tr', { class: selS.k === k ? 'sel' : '' }, [h('td', {}, [H.MK[k].l]), h('td', {}, [fmtV(k, c.m)]), h('td', {}, [fmtV(k, kst[k].mu)]), h('td', { class: cls }, [Math.abs(c.z) < .5 ? 'usual' : (c.better ? (c.signed > 0 ? '▲ better' : '▼ worse') : (c.z > 0 ? 'higher' : 'lower'))])])); });
+      weekTable.appendChild(tb);
+      (S.trips || []).forEach((t) => { if (H.dayNum(t.start_date) <= cols[ci] + 6 && H.dayNum(t.end_date) >= cols[ci]) weekTable.appendChild(h('div', { class: 'trip' }, ['Away in ' + t.place])); });
+    }
+    const wkSl = slider('Week', 0, cols.length - 1, 1, selS.ci, (i) => H.fmtShort(cols[i]), (i) => { selS.ci = i; v._locked = true; v.highlight(i, selS.k); paintWeek(); });
+    const rowSel = h('select', { class: 'hud-sel' }, [h('option', { value: '' }, ['All measures'])].concat(keys.map((k) => h('option', { value: k }, [H.MK[k].l]))));
+    rowSel.addEventListener('change', () => { selS.k = rowSel.value || null; v.highlight(selS.ci, selS.k); if (selS.k) v.focusRow(selS.k); paintWeek(); });
+    const clearB = h('button', { class: 'hud-btn', type: 'button' }, ['Show everything']); clearB.addEventListener('click', () => { selS.k = null; rowSel.value = ''; v._locked = false; v.highlight(null, null); v.go('home'); paintWeek(); });
+    const goB = h('button', { class: 'hud-btn', type: 'button' }, ['Fly to this week']); goB.addEventListener('click', () => v.focusWeek(selS.ci));
+    v.setWeek = (ci, k) => { selS.ci = ci; selS.k = k || null; rowSel.value = selS.k || ''; wkSl.set(ci); v._locked = true; v.highlight(ci, selS.k); paintWeek(); };
+    v.tryEl = h('div', { class: 'hud-try' }, [h('div', { class: 'hud-sub first' }, ['Try it']), h('p', { class: 'hint' }, ['Slide through the weeks: the chosen week lights up and the table shows its numbers against your usual. Pick a measure to light up just that row.']), wkSl, h('label', { class: 'hud-pick' }, [h('span', {}, ['Measure']), rowSel]), h('div', { class: 'hud-row2' }, [goB, clearB]), weekTable]);
+    paintWeek();
+    v.tour = () => {
+      const st = [], best = scored[0], worst = scored[scored.length - 1], hk = keys.indexOf('avg_hrv') >= 0 ? 'avg_hrv' : keys[0];
+      st.push({ say: 'This is your year at a glance. Every column is one week. A year ago is on the left, and this week is on the right.', go: () => { v.highlight(null, null); v.go('home'); } });
+      st.push({ say: 'Every row is one measure, named at the right-hand end. This row is ' + lowerFirst(H.MK[hk].l) + '.', go: () => { v.highlight(null, hk); v.focusRow(hk); } });
+      st.push({ say: 'Each bar compares that week with your usual. A green bar rising up means a better week than usual. A red bar sinking below the floor means a worse one. The taller the bar, the more unusual the week.' });
+      st.push({ say: 'From above it reads like a calendar heat map.', go: () => { v.highlight(null, null); v.go('top'); } });
+      if (best) st.push({ say: 'Taking sleep, recovery and heart measures together, your best week was the week of ' + H.fmtDay(H.dayStr(cols[best.ci])) + '. ' + describe(best).replace(/^w\/c [^:.]+[:.]\s*/, ''), go: () => { v.setWeek(best.ci); v.focusWeek(best.ci); } });
+      if (worst) st.push({ say: 'Your worst was the week of ' + H.fmtDay(H.dayStr(cols[worst.ci])) + '. ' + describe(worst).replace(/^w\/c [^:.]+[:.]\s*/, ''), go: () => { v.setWeek(worst.ci); v.focusWeek(worst.ci); } });
+      if (lastW) st.push({ say: 'Your latest full week ranks ' + (scored.indexOf(lastW) + 1) + ' out of ' + scored.length + ', where one is best.', go: () => { v.setWeek(lastW.ci); v.focusWeek(lastW.ci); } });
+      st.push({ say: 'Use the week slider in the Try it panel to step through the year. The table shows each measure for that week against your usual.', go: () => { v.highlight(null, null); v.go('home'); } });
+      return st;
+    };
     let fly = false, flyT0 = 0; v.toggleFly = () => { fly = !fly; v._flying = fly; flyT0 = performance.now() / 1000; v.controls.autoRotate = false; if (!fly) v.go('home'); return fly; };
     v.tick = (t) => { const f = ((t * .06) % 1), x = -W / 2 + f * W; scan.position.x = x; wall.position.set(x, 1.1, 0);
       const ci = Math.floor(f * cols.length); if (ci !== v._ci) { v._ci = ci; if (!v._locked) { const here = cells.filter((c) => c.ci === ci); v.read.textContent = 'w/c ' + H.fmtShort(cols[ci]) + '  ' + (here.length ? here.filter((c) => Math.abs(c.z) >= 1).map((c) => H.MK[c.k].l + (c.signed >= 0 ? ' ▲' : ' ▼')).join(' · ') || 'all near normal' : 'no data'); } }
@@ -543,12 +713,60 @@
   }
 
   // ======================================================================
+  // Walkthrough: spoken steps that drive the 3D view
+  // ======================================================================
+  let soundOn = true; try { soundOn = localStorage.getItem('health.tourSound') !== '0'; } catch (e) {}
+  const canSpeak = 'speechSynthesis' in window && typeof SpeechSynthesisUtterance === 'function';
+  let voice = null;
+  function pickVoice() { if (!canSpeak) return; const vs = speechSynthesis.getVoices(); voice = vs.find((x) => /en-GB/i.test(x.lang) && /Daniel|Arthur|Google UK English Male|Ryan|Thomas|Oliver/i.test(x.name)) || vs.find((x) => /en-GB/i.test(x.lang)) || vs.find((x) => /^en/i.test(x.lang)) || null; }
+  if (canSpeak) { pickVoice(); speechSynthesis.addEventListener && speechSynthesis.addEventListener('voiceschanged', pickVoice); }
+  let tour = null;
+  function stopSpeech() { if (canSpeak) speechSynthesis.cancel(); }
+  // Speaks sentence by sentence (long utterances get cut off in some browsers). Calls done once, with a timer as a safety net.
+  function speak(text, done) {
+    const readMs = Math.max(2600, text.split(/\s+/).length * 330);
+    let fin = false; const t0 = performance.now(), end = () => { if (fin) return; const left = readMs * .75 - (performance.now() - t0); if (left > 0) { setTimeout(() => { if (!fin) { fin = true; clearTimeout(guard); done(); } }, left); fin = true; return; } fin = true; clearTimeout(guard); done(); };
+    let guard = setTimeout(end, soundOn && canSpeak ? readMs * 1.8 + 1500 : readMs);
+    if (!soundOn || !canSpeak) return () => { fin = true; clearTimeout(guard); };
+    stopSpeech(); const parts = text.match(/[^.!?]+[.!?]*/g) || [text]; let i = 0;
+    const next = () => { if (fin) return; if (i >= parts.length) return end(); const u = new SpeechSynthesisUtterance(parts[i++].trim()); u.lang = 'en-GB'; if (voice) u.voice = voice; u.rate = 1.0; u.onend = next; u.onerror = next; speechSynthesis.speak(u); };
+    next(); return () => { fin = true; clearTimeout(guard); stopSpeech(); };
+  }
+  function endTour() { if (!tour) return; const t = tour; tour = null; t.cancel && t.cancel(); stopSpeech(); clearTimeout(t.timer); if (t.el && t.el.parentNode) t.el.parentNode.removeChild(t.el); t.vc.card.classList.remove('touring'); if (t.v.freeze) t.v.freeze(false); }
+  function startTour(vc, v) {
+    endTour(); if (!v.tour) return; const steps = v.tour(); if (!steps.length) return;
+    vc.card.scrollIntoView({ behavior: 'smooth', block: 'center' }); if (v.release) v.release(); v.controls.autoRotate = false;
+    const cap = h('div', { class: 'cap' }), cnt = h('span', { class: 'cnt' }), bar = h('div', { class: 'prog' }, [h('i', {})]);
+    const bBack = h('button', { type: 'button', 'aria-label': 'Previous step' }, ['◀']), bPlay = h('button', { type: 'button', 'aria-label': 'Pause' }, ['❚❚']), bNext = h('button', { type: 'button', 'aria-label': 'Next step' }, ['▶']);
+    const bSnd = h('button', { type: 'button', 'aria-label': 'Sound' }, [soundOn ? 'Sound on' : 'Sound off']), bX = h('button', { type: 'button', 'aria-label': 'End walkthrough' }, ['✕']);
+    const el = h('div', { class: 'hud-tour' }, [bar, cap, h('div', { class: 'ctl' }, [cnt, bBack, bPlay, bNext, bSnd, bX])]); vc.stage.appendChild(el); vc.card.classList.add('touring');
+    const T = tour = { vc, v, el, i: -1, playing: true, timer: null, cancel: null };
+    function show(i) {
+      if (tour !== T) return; T.cancel && T.cancel(); clearTimeout(T.timer); T.i = i; const st = steps[i]; v.anims = []; T.step = (T.step || 0) + 1; const my = T.step;
+      cnt.textContent = (i + 1) + ' / ' + steps.length; bar.firstChild.style.width = ((i + 1) / steps.length * 100) + '%';
+      if (st.go) st.go();
+      let said = false, acted = !st.after; const t0 = performance.now();
+      const maybeNext = () => { if (tour !== T || T.step !== my || !said || !acted) return; const wait = Math.max(500, (st.min || 0) - (performance.now() - t0)); T.timer = setTimeout(() => { if (tour === T && T.playing && T.i === i) { if (i < steps.length - 1) show(i + 1); else { bPlay.textContent = '↻'; bPlay.setAttribute('aria-label', 'Replay'); T.playing = false; } } }, wait); };
+      if (st.after) st.after(() => { if (T.step !== my) return; acted = true; maybeNext(); });
+      // words that depend on numbers are worked out when the step starts, so they describe what the last step showed
+      const talk = () => { const text = typeof st.say === 'function' ? st.say() : st.say; cap.textContent = text; T.cancel = speak(text, () => { if (T.step !== my) return; said = true; maybeNext(); }); };
+      talk();
+    }
+    bBack.addEventListener('click', () => { if (T.i > 0) { T.playing = true; bPlay.textContent = '❚❚'; show(T.i - 1); } });
+    bNext.addEventListener('click', () => { if (T.i < steps.length - 1) { T.playing = true; bPlay.textContent = '❚❚'; show(T.i + 1); } });
+    bPlay.addEventListener('click', () => { if (!T.playing && T.i === steps.length - 1) { T.playing = true; bPlay.textContent = '❚❚'; show(0); return; } T.playing = !T.playing; bPlay.textContent = T.playing ? '❚❚' : '▶▶'; if (T.playing) show(T.i); else { T.cancel && T.cancel(); clearTimeout(T.timer); } });
+    bSnd.addEventListener('click', () => { soundOn = !soundOn; try { localStorage.setItem('health.tourSound', soundOn ? '1' : '0'); } catch (e) {} bSnd.textContent = soundOn ? 'Sound on' : 'Sound off'; if (!soundOn) stopSpeech(); show(T.i); });
+    bX.addEventListener('click', endTour);
+    show(0);
+  }
+
+  // ======================================================================
   // Page
   // ======================================================================
   let cur = null;
   function render() {
     const p = document.getElementById('p-command'); if (!p) return;
-    clearViews(); p.innerHTML = '';
+    endTour(); clearViews(); p.innerHTML = '';
     const A = cur = analyse();
     if (!A) { p.appendChild(h('div', { class: 'hud-card' }, ['No data yet.'])); return; }
     const now = new Date();
@@ -563,16 +781,17 @@
       const card = panel(title, null, cls), tools = h('div', { class: 'hud-tools' }); card.querySelector('.hud-ttl').appendChild(tools);
       if (cap) card.appendChild(h('div', { class: 'hud-cap' }, [cap]));
       if (ctl) card.appendChild(ctl);
-      const stage = h('div', { class: 'hud-stage ' + (stageCls || '') }), take = h('div', { class: 'hud-take' }), leg = h('div', {}), how = h('details', { class: 'hud-how' });
-      if (!coarse && window.innerWidth >= 900) how.setAttribute('open', '');
-      const sideEl = h('div', { class: 'hud-side' }, [take, leg, how]); card.appendChild(h('div', { class: 'hud-body' }, [stage, sideEl]));
-      return { card, tools, stage, take, leg, how, side: sideEl };
+      const stage = h('div', { class: 'hud-stage ' + (stageCls || '') }), take = h('div', { class: 'hud-take' }), leg = h('div', {}), how = h('details', { class: 'hud-how' }), play = h('div', {}), tryHost = h('div', {});
+      const sideEl = h('div', { class: 'hud-side' }, [play, tryHost, take, leg, how]); card.appendChild(h('div', { class: 'hud-body' }, [stage, sideEl]));
+      return { card, tools, stage, take, leg, how, side: sideEl, play, tryHost };
     }
     function fill(vc, v) {
-      vc.take.innerHTML = ''; vc.leg.innerHTML = ''; vc.how.innerHTML = '';
+      vc.take.innerHTML = ''; vc.leg.innerHTML = ''; vc.how.innerHTML = ''; vc.play.innerHTML = ''; vc.tryHost.innerHTML = '';
+      if (v.tour) { const pb = h('button', { class: 'hud-play', type: 'button' }, [h('b', {}, ['?']), h('span', {}, ['Walk me through it', h('small', {}, [canSpeak ? 'Spoken, step by step, about a minute' : 'Step by step, about a minute'])])]); pb.addEventListener('click', () => startTour(vc, v)); vc.play.appendChild(pb); }
+      if (v.tryEl) vc.tryHost.appendChild(v.tryEl);
       if (v.takeaway && v.takeaway.length) { vc.take.appendChild(h('div', { class: 'hud-sub first' }, ['What it shows now'])); v.takeaway.forEach(([b, t]) => vc.take.appendChild(h('p', {}, [h('b', {}, [b]), t]))); }
       if (v.legendEl) vc.leg.appendChild(v.legendEl);
-      if (v.how) { vc.how.appendChild(h('summary', {}, ['How to read this'])); const ol = h('ol', {}); v.how.forEach((t) => ol.appendChild(h('li', {}, [t]))); vc.how.appendChild(ol); }
+      if (v.how) { vc.how.appendChild(h('summary', {}, ['Written guide'])); const ol = h('ol', {}); v.how.forEach((t) => ol.appendChild(h('li', {}, [t]))); vc.how.appendChild(ol); }
     }
     function tool(vc, text, fn) { const b = h('button', { class: 'hud-btn', type: 'button' }, [text]); b.addEventListener('click', () => fn(b)); vc.tools.appendChild(b); return b; }
 
@@ -636,11 +855,12 @@
       const vc = cards[k], before = views.length; fns[k](vc.stage, A); const v = views[views.length - 1]; if (views.length === before) return; v.kind = k;
       v.home = { p: v.camera.position.clone(), t: v.controls.target.clone() }; fill(vc, v);
       vc.tools.innerHTML = '';
+      if (v.tour) tool(vc, '?', () => startTour(vc, v)).classList.add('q');
       if (v.top) { tool(vc, 'Top view', (b) => { const on = b.classList.toggle('on'); v.go(on ? 'top' : 'home'); }); }
       if (k === 'ter') tool(vc, 'Fly along', (b) => { b.textContent = v.toggleFly() ? 'Stop' : 'Fly along'; });
       tool(vc, 'Reset', () => { vc.tools.querySelectorAll('.on').forEach((x) => x.classList.remove('on')); if (v.toggleFly && v._flying) v.toggleFly(); v.go('home'); });
     }
-    function redraw(k) { const i = views.findIndex((v) => v.kind === k); if (i >= 0) { const v = views.splice(i, 1)[0]; v.io.disconnect(); v.dispose(); } draw(k); }
+    function redraw(k) { if (tour && tour.v.kind === k) endTour(); const i = views.findIndex((v) => v.kind === k); if (i >= 0) { const v = views.splice(i, 1)[0]; v.io.disconnect(); v.dispose(); } draw(k); }
     Object.keys(cards).forEach((k) => { cards[k].stage.innerHTML = '<div class="hud-scan">Initialising 3D…</div>'; });
     loadThree().then(() => {
       if (cur !== A) return; Object.keys(cards).forEach((k) => { try { draw(k); } catch (e) { cards[k].stage.innerHTML = '<div class="hud-msg warn">3D view failed: ' + String(e.message || e).replace(/[<>&]/g, '') + '</div>'; } });
@@ -654,7 +874,7 @@
   window.HCommand = {
     attach(bridge) { H = bridge; },
     render() { render(); },
-    onTab(name) { visible = name === 'command'; document.body.classList.toggle('hudmode', visible); if (!visible) views.forEach((v) => v.release && v.release()); },
+    onTab(name) { visible = name === 'command'; if (!visible) endTour(); document.body.classList.toggle('hudmode', visible); if (!visible) views.forEach((v) => v.release && v.release()); },
     analyse() { return analyse(); },
     _views: views
   };
