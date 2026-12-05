@@ -1337,7 +1337,7 @@
     if (!A) { p.appendChild(h('div', { class: 'hud-card' }, ['No data yet.'])); return; }
     const now = new Date();
     p.appendChild(h('header', { class: 'hud-top' }, [
-      h('div', {}, [h('div', { class: 'hud-brand' }, ['Command']), h('div', { class: 'hud-status' }, [h('i', { class: 'pulse ' + A.level }), 'Last night '  + H.fmtDay(A.day) + (A.actGap != null && A.actGap > 10 ? ' · activity feed ' + A.actGap + ' days behind' : '') + (() => { const c = (H.S.ringCal || []).filter((x) => x.f && x.f !== 1).sort((x, y) => x.date < y.date ? -1 : 1); return c.length ? ' · HRV matched to current ring (' + c.map((x) => '×' + x.f.toFixed(2) + ' at ' + H.fmtShort(H.dayNum(x.date))).join(', ') + ')' : ''; })()])]),
+      h('div', {}, [h('div', { class: 'hud-brand' }, ['Command']), h('div', { class: 'hud-status' }, [h('i', { class: 'pulse ' + A.level }), 'Last night '  + H.fmtDay(A.day) + (A.actGap != null && A.actGap > 10 ? ' · activity feed ' + A.actGap + ' days behind' : '') + (() => { const c = (H.S.ringCal || []).filter((x) => x.f && x.f !== 1).sort((x, y) => x.date < y.date ? -1 : 1); return c.length ? ' · HRV adjusted for sensor changes (' + c.map((x) => '×' + x.f.toFixed(2) + ' at ' + H.fmtShort(H.dayNum(x.date))).join(', ') + ')' : ''; })()])]),
       h('div', { class: 'hud-clock' }, [now.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }).toUpperCase(), h('b', {}, [now.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })])])
     ]));
     const grid = h('div', { class: 'hud-grid' }); p.appendChild(grid);
