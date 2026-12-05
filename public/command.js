@@ -1155,10 +1155,11 @@
     card.appendChild(h('div', { class: 'hud-cap' }, ['Set tonight’s plan to see what tomorrow morning’s numbers are likely to be, based on how nights like it have gone for you.']));
     const S = H.S, L = computeLinks(), loads = L.col('load').filter((v) => v != null && v > 0).sort((a, b) => a - b), q = (f) => (loads.length ? loads[Math.floor(f * (loads.length - 1))] : 0);
     const TRAIN = [['none', 'Rest', 0], ['easy', 'Easy', q(.3)], ['moderate', 'Moderate', q(.6)], ['hard', 'Hard', q(.9)]];
-    const todayLoad = S.D[A.calToday] && S.D[A.calToday].load, todayT = todayLoad > 0 ? TRAIN.reduce((a, b) => (Math.abs(b[2] - todayLoad) < Math.abs(a[2] - todayLoad) ? b : a))[0] : 'none';
+    const todayLoad = S.D[A.calToday] && (S.D[A.calToday].load || 0) - (S.D[A.calToday].lift_load || 0), todayT = todayLoad > 0 ? TRAIN.reduce((a, b) => (Math.abs(b[2] - todayLoad) < Math.abs(a[2] - todayLoad) ? b : a))[0] : 'none';
     const P = FC.plan || (FC.plan = { bed: Math.round((Fs[0][0].bedNorm) * 4) / 4, drinks: 0, train: todayT, lift: (S.lifts || []).some((l) => l.date === A.calToday) });
     const tiles = h('div', { class: 'fc-tiles' }), helps = h('div', { class: 'hud-list' });
-    const planOf = (p) => ({ bed: p.bed, drinks: p.drinks, load: (TRAIN.find((t) => t[0] === p.train) || TRAIN[0])[2], lift: p.lift });
+    const liftLoads = (S.lifts || []).map((l) => l.load).filter((v) => v > 0).sort((a, b) => a - b), liftLoad = liftLoads.length ? liftLoads[liftLoads.length >> 1] : 0;
+    const planOf = (p) => ({ bed: p.bed, drinks: p.drinks, load: (TRAIN.find((t) => t[0] === p.train) || TRAIN[0])[2] + (p.lift ? liftLoad : 0), lift: p.lift });
     function paint() {
       tiles.innerHTML = ''; helps.innerHTML = '';
       Fs.forEach(([F, t]) => { const pr = predict(F, planOf(P)), d = pr - F.normal, b = betterOf(F.o), good = b ? Math.sign(d) === b : null, small = Math.abs(d) < F.sd * .15;

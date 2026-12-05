@@ -649,7 +649,7 @@ svg.hm text.ev { fill: var(--ink-soft); paint-order: stroke; stroke: var(--surfa
       var pd = perDay[d] || { run_km: 0, ride_km: 0, active_min: 0, climb_m: 0, load: 0, n: 0 }; if (firstAct && d >= firstAct) o.load = pd.load; // no recorded activity = 0 load
       o.activity = (firstAct && d >= firstAct) ? (pd.n > 0 ? 1 : 0) : null; // no recorded activity counts as a rest day
       if (firstAct && d >= firstAct) { o.run_km = pd.run_km; o.ride_km = pd.ride_km; o.active_min = pd.active_min; o.climb_m = pd.climb_m; } // no recorded activity = 0
-      if (firstLift && d >= firstLift) { var ls_ = S.liftByDate[d] || []; o.lift = ls_.length ? 1 : 0; o.lift_sets = ls_.reduce(function (t, l) { return t + l.sets; }, 0); o.lift_kg = ls_.reduce(function (t, l) { return t + l.kg; }, 0); if (ls_.length) { o.activity = 1; o.lift_min = ls_.reduce(function (t, l) { return t + l.min; }, 0); o.active_min = (o.active_min || 0) + o.lift_min; } }
+      if (firstLift && d >= firstLift) { var ls_ = S.liftByDate[d] || []; o.lift = ls_.length ? 1 : 0; o.lift_sets = ls_.reduce(function (t, l) { return t + l.sets; }, 0); o.lift_kg = ls_.reduce(function (t, l) { return t + l.kg; }, 0); if (ls_.length) { o.activity = 1; o.lift_min = ls_.reduce(function (t, l) { return t + l.min; }, 0); o.active_min = (o.active_min || 0) + o.lift_min; o.lift_load = ls_.reduce(function (t, l) { return t + l.load; }, 0); o.load = (o.load || 0) + o.lift_load; } }
       var tp_ = tripOn(d); o.away = tp_ ? 1 : 0; o.tz_shift_h = tp_ ? Math.abs(tzOffsetH(tp_.tz, d) - tzOffsetH('Europe/London', d)) : 0; o.post_trip = !tp_ && S.trips.some(function (t) { var gap = dayNum(d) - dayNum(t.end_date); return gap > 0 && gap <= 14; }) ? 1 : 0;
       // Pint counts come from the Obsidian drink counter. "Over a pint" is 2 or more pints; 0 or 1 pint counts as not over.
       // For days with a TickTick tick that is what you said at the time; counts logged since the counter started feeding the dashboard win.
@@ -692,7 +692,12 @@ svg.hm text.ev { fill: var(--ink-soft); paint-order: stroke; stroke: var(--surfa
     // and 1.5 min per warm-up set, plus 5 min to set up.
     var warm = 0; Object.keys(x.warmup || {}).forEach(function (key) { warm += (x.warmup[key] || []).filter(function (r) { return r && r.done; }).length; });
     var min = Math.round(5 + sets * 3 + warm * 1.5);
-    return { min: min, date: x.date, day: x.day, name: (x.strength ? 'Strength ' + (x.strength === 'B' ? 'B' : 'A') : LIFT_DAY[x.day] || 'Lifting') + (x.deload ? ' (deload)' : ''), sets: sets, kg: kg, lines: lines };
+    // Training load on the same TRIMP scale as runs and rides. No heart rate is recorded, so intensity comes from the
+    // effort you logged per exercise: easy 0.35, medium 0.45, hard 0.55 of heart-rate reserve (about 108, 122 and 137 bpm).
+    var EFF = { easy: .35, medium: .45, hard: .55 }, ev = Object.keys(x.effort || {}).map(function (k) { return EFF[x.effort[k]]; }).filter(Boolean);
+    var hrr = ev.length ? ev.reduce(function (t, v) { return t + v; }, 0) / ev.length : .45;
+    var load = min * hrr * 0.64 * Math.exp(1.92 * hrr);
+    return { min: min, load: load, hrr: hrr, date: x.date, day: x.day, name: (x.strength ? 'Strength ' + (x.strength === 'B' ? 'B' : 'A') : LIFT_DAY[x.day] || 'Lifting') + (x.deload ? ' (deload)' : ''), sets: sets, kg: kg, lines: lines };
   }
   function liftText(l) { return l.name + ' \u00b7 ' + l.sets + ' sets \u00b7 ~' + l.min + ' min \u00b7 ' + Math.round(l.kg).toLocaleString('en-GB') + ' kg'; }
   function dayActivityText(d) { return (S.actByDate[d] || []).map(function (a) { return (a.name || 'Activity') + ' ' + ((a.distance_m || 0) / 1000).toFixed(1) + ' km'; }).concat((S.liftByDate[d] || []).map(liftText)).join(', '); }
