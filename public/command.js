@@ -288,7 +288,7 @@
     const pref = ['avg_hrv', 'recovery_index', 'sleep_score', 'sleep_rhr', 'deep_min'].filter((o) => outs.indexOf(o) >= 0);
     const score = (o) => topFor(o, 3, null, true).reduce((s_, e) => s_ + (e.sig ? Math.abs(e.rho) : 0), 0);
     const bestOut = pref.slice().sort((a, b) => score(b) - score(a))[0] || pref[0];
-    return (LK = { key, M, list, drv, outs, topFor, bestOut });
+    return (LK = { key, M, list, drv, outs, topFor, bestOut, col, detr });
   }
   function linkText(e) {
     const d = e.d, dl = H.MK[d].l.replace(/ \((day|count)\)$/, '').replace(/ \(1 = yes\)$/, '');
@@ -435,7 +435,7 @@
     // labelled edges (these are what pulse when a walkthrough points at an axis)
     const edgeLine = () => { const l = new THREE.Line(lineGeo([[0, 0, 0], [0, 0, 0]]), new THREE.LineBasicMaterial({ color: COL.cyan, transparent: true, opacity: .9 })); G.add(l); return l; };
     const edges = { x: edgeLine(), y: edgeLine(), z: edgeLine() };
-    const labs = {}; ['x', 'y', 'z'].forEach((ax) => { if (!spec[ax]) return; labs[ax] = { ticks: (spec[ax].ticks || []).map(([pp, txt]) => { const l = label(txt, 'tick'); G.add(l); return [pp, l]; }), title: spec[ax].title ? (() => { const l = label(spec[ax].title, 'axis'); G.add(l); return l; })() : null }; });
+    const labs = {}; ['x', 'y', 'z'].forEach((ax) => { if (!spec[ax]) return; labs[ax] = { ticks: (spec[ax].ticks || []).map(([pp, txt, colr, cls]) => { const l = label(txt, 'tick' + (cls ? ' ' + cls : '')); if (colr) l.element.style.color = colr; G.add(l); return [pp, l]; }), title: spec[ax].title ? (() => { const l = label(spec[ax].title, 'axis'); G.add(l); return l; })() : null }; });
     const cur = {}; let key = '';
     const spikeMat = new THREE.LineDashedMaterial({ color: COL.amber, dashSize: ext * .02, gapSize: ext * .015, transparent: true, opacity: .95 });
     const spikeL = new THREE.LineSegments(new THREE.BufferGeometry(), spikeMat); spikeL.visible = false; G.add(spikeL);
@@ -909,10 +909,12 @@
     const base = new THREE.Mesh(new THREE.PlaneGeometry(W, Dp), new THREE.MeshBasicMaterial({ color: new THREE.Color(COL.dim), transparent: true, opacity: .5, side: THREE.DoubleSide, depthWrite: false })); base.rotation.x = -Math.PI / 2; base.renderOrder = 1; sc.add(base);
     // axis box: months along the front, measures along the side, and height as distance from your usual
     const monthTicks = []; { let lastM = ''; cols.forEach((n, ci) => { const tg = new Date((n + 3) * 864e5).toLocaleDateString('en-GB', { month: 'short', timeZone: 'UTC' }); if (tg !== lastM) { monthTicks.push([-W / 2 + ci * cw, tg]); lastM = tg; } }); }
-    const rowTicks = keys.map((k, ri) => [-Dp / 2 + ri * rd + rd / 2, H.MK[k].l.replace(/ \(1 = yes\)$/, '')]);
-    const sdTicks = [[-1.6, '2 SD worse'], [-.8, '1 SD worse'], [0, 'usual'], [.8, '1 SD better'], [1.6, '2 SD better']];
-    const A3 = makeAxes(sc, { x: [-W / 2, W / 2], y: [-2.05, 2.05], z: [-Dp / 2, Dp / 2] }, { x: { ticks: monthTicks, title: 'Week (a year ago \u2192 now)' }, z: { ticks: rowTicks, title: '' }, y: { ticks: sdTicks, title: 'vs your usual' }, yOpp: true });
+    const rowTicks = keys.map((k, ri) => [-Dp / 2 + ri * rd + rd / 2, H.MK[k].l.replace(/ \((1 = yes|day|count)\)$/, ''), null, 'big row-t']);
+    const monthBig = (arr) => arr.map(([p_, t]) => [p_, t, null, 'big']);
+    const sdTicks = [[-1.6, '\u25bc\u25bc much worse', COL.red, 'big'], [-.8, '\u25bc worse', COL.red, 'big'], [0, '\u25cf your usual', COL.ink, 'big'], [.8, '\u25b2 better', COL.green, 'big'], [1.6, '\u25b2\u25b2 much better', COL.green, 'big']];
+    const A3 = makeAxes(sc, { x: [-W / 2, W / 2], y: [-2.05, 2.05], z: [-Dp / 2, Dp / 2] }, { x: { ticks: monthBig(monthTicks), title: 'Week (a year ago \u2192 now)' }, z: { ticks: rowTicks, title: '' }, y: { ticks: sdTicks, title: 'vs your usual' }, yOpp: (host.clientWidth || 600) >= 600 });
     v.axes = A3;
+    keys.forEach((k, ri) => { if (ri % 2) return; const st_ = new THREE.Mesh(new THREE.PlaneGeometry(W, rd), new THREE.MeshBasicMaterial({ color: COL.ink, transparent: true, opacity: LIGHT ? .05 : .07, side: THREE.DoubleSide, depthWrite: false })); st_.rotation.x = -Math.PI / 2; st_.position.set(0, .003, -Dp / 2 + ri * rd + rd / 2); st_.renderOrder = 1; sc.add(st_); });
     (S.trips || []).forEach((t) => { const a = (H.dayNum(t.start_date) - cols[0]) / 7, b = (H.dayNum(t.end_date) - cols[0]) / 7 + 1 / 7; if (b < 0 || a > cols.length) return; const x0 = -W / 2 + Math.max(0, a) * cw, x1 = -W / 2 + Math.min(cols.length, b) * cw;
       const tp = new THREE.Mesh(new THREE.PlaneGeometry(Math.max(.05, x1 - x0), Dp), new THREE.MeshBasicMaterial({ color: COL.amber, transparent: true, opacity: .1, side: THREE.DoubleSide, depthWrite: false })); tp.rotation.x = -Math.PI / 2; tp.position.set((x0 + x1) / 2, .004, 0); tp.renderOrder = 2; sc.add(tp); });
     // scanner sweeping along the weeks
@@ -993,7 +995,7 @@
       st.push({ say: 'The bar is the average of those nights: ' + say(hk0, exUp.m) + '. It rises from the line to that height, and it is green because the week was better than usual. The taller the bar, the more unusual the week.',
         go: () => { if (!v.dots) { clearTL(); usualLine(hk0); v.dots = dayDots(exUp); } v.dots.forEach((d) => d.forEach((o) => { o.visible = true; })); },
         after: (next) => { const i = idxCell(exUp); v.animate(2800, (e) => { placeCell(i, e); flush(); }, next); }, min: 5500 });
-      st.push({ say: 'How tall is tall? The scale up the corner of the chart reads from two SD worse, through usual, to two SD better. One SD is how much this measure normally swings from week to week, so a bar past one SD is a properly unusual week.', go: () => { if (v.axes) v.axes.edges.y.material.color.set(COL.amber); }, min: 6000 });
+      st.push({ say: 'How tall is tall? The scale up the corner reads from much worse, through your usual, to much better. Each step is one standard deviation: how much this measure normally swings from week to week. So a bar that reaches better or worse is a properly unusual week.', go: () => { if (v.axes) v.axes.edges.y.material.color.set(COL.amber); }, min: 6000 });
       if (exDn !== exUp && exDn.signed < 0) st.push({ say: 'Here is a worse week, ' + H.fmtDay(H.dayStr(exDn.n)) + '. The nights mostly sat below the line, averaging ' + say(hk0, exDn.m) + ', so the bar sinks under the floor in red.',
         go: () => { clearTL(); usualLine(hk0); showCells((c) => (c === exUp ? 1 : 0)); closeTo(exDn); v.dots = dayDots(exDn); },
         after: (next) => revealDots(v.dots, 350, () => { const i = idxCell(exDn); v.animate(2400, (e) => { placeCell(i, e); flush(); }, next); }), min: 6000 });
@@ -1028,6 +1030,252 @@
     v.onPick = (ray) => { const hit = ray.intersectObject(inst)[0]; if (!hit || hit.instanceId == null) return; const c = cells[hit.instanceId]; v._locked = true;
       v.read.textContent = H.MK[c.k].l + ', w/c ' + H.fmtShort(c.n) + ': ' + fmtV(c.k, c.m) + ' (' + (c.z >= 0 ? '+' : '') + c.z.toFixed(1) + ' SD vs your normal)'; setTimeout(() => { v._locked = false; }, 4000);
       const top_ = c.signed >= 0 ? c.hgt + .012 : -c.hgt - .012; A3.spike([colX(c.ci), top_, rowZ(c.ri)], { x: 'w/c ' + H.fmtShort(c.n), z: H.MK[c.k].l, y: (c.signed >= 0 ? '+' : '') + c.signed.toFixed(1) + ' SD' }); };
+  }
+
+  // ======================================================================
+  // Flat, readable insight cards: effects in real units, tonight's forecast, experiments, timeline
+  // ======================================================================
+  const SVGNS = 'http://www.w3.org/2000/svg';
+  function sv(tag, attrs, kids) { const e = document.createElementNS(SVGNS, tag); Object.keys(attrs || {}).forEach((k) => e.setAttribute(k, attrs[k])); (kids || []).forEach((c) => c && e.appendChild(c)); return e; }
+  const OUT_PICK = [['avg_hrv', 'HRV'], ['sleep_rhr', 'Resting HR'], ['sleep_score', 'Sleep score'], ['recovery_index', 'Recovery'], ['deep_min', 'Deep sleep'], ['total_sleep_min', 'Sleep time']];
+  const EFF_LABEL = { bedtime: 'Each hour later to bed than usual', total_sleep_min: 'Each extra hour of sleep', steps: 'Each 5,000 extra steps the day before', active_min: 'Each 30 min more training the day before', load: 'Each 50 more training load the day before', load_7d: 'Each 200 more training load over the past week', run_km: 'Each 5 km more running the day before', lift_sets: 'Each 10 more working sets the day before', lift_sets_7d: 'Each 20 more sets over the past week', pints: 'Each extra pint the day before', over_pint_7d: 'Each extra drinking day in the past week', stress: 'Each point more stress the day before', mood: 'Each point better mood the day before', energy: 'Each point more energy the day before', temp_dev_c: 'Skin 0.3 °C warmer than usual', over_pint: 'Over a pint the day before', away: 'Sleeping away from home', post_trip: 'Within two weeks after a trip', lift: 'A lifting day the day before' };
+  const STEP = { bedtime: 1, total_sleep_min: 60, steps: 5000, active_min: 30, load: 50, load_7d: 200, run_km: 5, lift_sets: 10, lift_sets_7d: 20, pints: 1, over_pint_7d: 1, stress: 1, mood: 1, energy: 1, temp_dev_c: .3 };
+  const unitDiff = (o, d) => (o === 'total_sleep_min' || o === 'deep_min' ? (d >= 0 ? '+' : '−') + Math.round(Math.abs(d)) + ' min' : (d >= 0 ? '+' : '−') + (Math.abs(d) >= 10 ? Math.round(Math.abs(d)) : Math.abs(d).toFixed(1)) + (H.MK[o].u ? ' ' + H.MK[o].u : ' pts'));
+  const unitPM = (o, d) => '±' + (o === 'total_sleep_min' || o === 'deep_min' ? Math.round(d) + ' min' : (d >= 10 ? Math.round(d) : d.toFixed(1)));
+
+  // Effect of each input on one result, in that result's units, with a 95% interval.
+  // The result is measured against your trailing four-week normal; yes/no inputs compare yes with no,
+  // other inputs give the change per natural step (an hour, a pint, 5,000 steps).
+  function effectsFor(o) {
+    const L = computeLinks(), n = H.S.dates.length, y = L.detr(o), outv = [];
+    const ys = y.filter((v) => v != null), sdY = Math.sqrt(variance(ys, mean(ys)) || 0);
+    L.drv.forEach((d) => {
+      if (d === o || (MECH[d] && MECH[d].indexOf(o) >= 0)) return; const lag = lagOf(d) - lagOf(o);
+      if (BIN[d]) {
+        const x = L.col(d), A = [], B = [];
+        for (let i = Math.max(0, lag); i < n; i++) { const xv = x[i - lag], yv = y[i]; if (xv == null || yv == null) continue; (xv >= .5 ? A : B).push(yv); }
+        if (A.length < 8 || B.length < 8) return; const ma = mean(A), mb = mean(B), se = Math.sqrt(variance(A, ma) / A.length + variance(B, mb) / B.length);
+        outv.push({ d, eff: ma - mb, ci: 1.96 * se, n: A.length + B.length, nA: A.length, bin: true });
+      } else {
+        const x = L.detr(d), xs = [], yv_ = [];
+        for (let i = Math.max(0, lag); i < n; i++) { const xv = x[i - lag], yv = y[i]; if (xv != null && yv != null) { xs.push(xv); yv_.push(yv); } }
+        if (xs.length < 40) return; const mx = mean(xs), my = mean(yv_); let sxy = 0, sxx = 0; xs.forEach((v, i) => { sxy += (v - mx) * (yv_[i] - my); sxx += (v - mx) * (v - mx); });
+        if (!sxx) return; const b = sxy / sxx; let rss = 0; xs.forEach((v, i) => { const e = yv_[i] - my - b * (v - mx); rss += e * e; }); const se = Math.sqrt(rss / (xs.length - 2) / sxx), st = STEP[d] || 1;
+        outv.push({ d, eff: b * st, ci: 1.96 * se * st, n: xs.length, bin: false });
+      }
+    });
+    outv.forEach((e) => { e.sig = Math.abs(e.eff) > e.ci; const bt = betterOf(o); e.good = bt ? Math.sign(e.eff) === bt : null; });
+    outv.sort((a, b) => (b.sig - a.sig) || (Math.abs(b.eff) - Math.abs(a.eff)));
+    return { list: outv, sdY };
+  }
+
+  // the chart behind one effect: your nights grouped by the input, each group's average against your normal
+  function effectDetail(o, e) {
+    const L = computeLinks(), n = H.S.dates.length, y = L.detr(o), x = L.col(e.d), lag = lagOf(e.d) - lagOf(o), pts = [];
+    for (let i = Math.max(0, lag); i < n; i++) { const xv = x[i - lag], yv = y[i]; if (xv != null && yv != null) pts.push([xv, yv]); }
+    let groups;
+    if (e.bin) groups = [[0, 'No'], [1, 'Yes']].map(([g, t]) => { const v = pts.filter((p) => (p[0] >= .5 ? 1 : 0) === g).map((p) => p[1]); return { t, v }; });
+    else { const xs = pts.map((p) => p[0]).sort((a, b) => a - b), q = [0, .17, .34, .5, .67, .84, 1].map((f) => xs[Math.min(xs.length - 1, Math.floor(f * (xs.length - 1)))]); groups = [];
+      for (let j = 0; j < 6; j++) { const lo = q[j], hi = q[j + 1], v = pts.filter((p) => (j === 5 ? p[0] >= lo && p[0] <= hi : p[0] >= lo && p[0] < hi)).map((p) => p[1]); if (v.length >= 5) groups.push({ t: tickText(e.d, lo) + (hi !== lo ? '–' + tickText(e.d, hi) : ''), v, mid: (lo + hi) / 2 }); } }
+    groups.forEach((g) => { g.m = mean(g.v); g.ci = 1.96 * Math.sqrt((variance(g.v, g.m) || 0) / g.v.length); });
+    const W = 560, Hh = 210, pl = 46, pr = 10, pt = 14, pb = 40, iw = W - pl - pr, ih = Hh - pt - pb;
+    const ext = Math.max(1e-6, ...groups.map((g) => Math.abs(g.m) + g.ci)) * 1.25, yS = (v) => pt + ih / 2 - v / ext * ih / 2, gx = (j) => pl + iw * (j + .5) / groups.length;
+    const svg = sv('svg', { viewBox: '0 0 ' + W + ' ' + Hh, class: 'hud-svg', preserveAspectRatio: 'xMidYMid meet' });
+    svg.appendChild(sv('defs', {}, [sv('filter', { id: 'glw', x: '-50%', y: '-50%', width: '200%', height: '200%' }, [sv('feGaussianBlur', { stdDeviation: '2.2', result: 'b' }), sv('feMerge', {}, [sv('feMergeNode', { in: 'b' }), sv('feMergeNode', { in: 'SourceGraphic' })])])]));
+    [ext * .8, ext * .4, 0, -ext * .4, -ext * .8].forEach((v) => { svg.appendChild(sv('line', { x1: pl, x2: W - pr, y1: yS(v), y2: yS(v), class: v === 0 ? 'zero' : 'grid' })); const t = sv('text', { x: pl - 6, y: yS(v) + 3, class: 'ax', 'text-anchor': 'end' }); t.textContent = v === 0 ? 'normal' : unitDiff(o, v).replace(/ (ms|bpm|pts|min)$/, ''); svg.appendChild(t); });
+    const bt = betterOf(o), colFor = (m) => (bt ? (Math.sign(m) === bt ? COL.green : COL.red) : COL.cyan);
+    groups.forEach((g, j) => { const cx = gx(j), bw = Math.min(46, iw / groups.length * .5);
+      g.v.forEach((v, k) => { if (k % Math.max(1, Math.floor(g.v.length / 80))) return; svg.appendChild(sv('circle', { cx: cx + ((k * 37) % 23 - 11) / 23 * bw, cy: yS(clamp(v, -ext, ext)), r: 1.6, class: 'pt' })); });
+      svg.appendChild(sv('rect', { x: cx - bw / 2, y: Math.min(yS(g.m), yS(0)), width: bw, height: Math.max(1, Math.abs(yS(g.m) - yS(0))), rx: 3, fill: colFor(g.m), opacity: .35 }));
+      svg.appendChild(sv('line', { x1: cx, x2: cx, y1: yS(g.m - g.ci), y2: yS(g.m + g.ci), stroke: colFor(g.m), 'stroke-width': 2 }));
+      svg.appendChild(sv('circle', { cx, cy: yS(g.m), r: 4.5, fill: colFor(g.m), filter: 'url(#glw)' }));
+      const t = sv('text', { x: cx, y: Hh - pb + 15, class: 'ax', 'text-anchor': 'middle' }); t.textContent = g.t; svg.appendChild(t);
+      const t2 = sv('text', { x: cx, y: Hh - pb + 28, class: 'ax dim', 'text-anchor': 'middle' }); t2.textContent = g.v.length + ' nights'; svg.appendChild(t2);
+      const t3 = sv('text', { x: cx + bw / 2 + 3, y: yS(g.m) + 3, class: 'val' }); t3.textContent = unitDiff(o, g.m); svg.appendChild(t3); });
+    if (!e.bin) { const path = groups.map((g, j) => (j ? 'L' : 'M') + gx(j) + ' ' + yS(g.m)).join(' '); svg.insertBefore(sv('path', { d: path, class: 'trend', filter: 'url(#glw)' }), svg.childNodes[1]); }
+    const cap = h('div', { class: 'hud-cap' }, [(e.bin ? 'Your nights split by ' : 'Your nights grouped by ') + lowerFirst(axisName(e.d)) + '. Each bar is how far ' + (OUT_SHORT[o] === 'HRV' ? 'HRV' : lowerFirst(OUT_SHORT[o])) + ' sat from your normal on those nights; the line through it is the uncertainty. Dots are single nights.']);
+    return h('div', { class: 'hud-detail' }, [cap, svg]);
+  }
+
+  const EF = { o: 'avg_hrv', open: null };
+  function effectsCard() {
+    const card = panel('What moves your results', null, 'span2 a-eff');
+    card.appendChild(h('div', { class: 'hud-cap' }, ['How much each thing you do shifts a result, in real units, compared with your normal for the four weeks before. The bar around each dot is the 95% range: if it crosses the centre line, the effect could be zero.']));
+    const pick = chips(OUT_PICK.filter(([k]) => H.MK[k]), (k) => { EF.o = k; EF.open = null; paint(); }, EF.o); card.appendChild(pick);
+    const body = h('div', { class: 'hud-eff' }); card.appendChild(body);
+    function paint() {
+      body.innerHTML = ''; const { list, sdY } = effectsFor(EF.o), o = EF.o, on = OUT_SHORT[o];
+      if (!list.length) { body.appendChild(h('div', { class: 'hud-msg' }, ['Not enough data yet.'])); return; }
+      const shown = list.filter((e) => e.sig).concat(list.filter((e) => !e.sig).slice(0, Math.max(0, 7 - list.filter((e) => e.sig).length)));
+      const M = Math.max(sdY * .5, ...shown.map((e) => Math.abs(e.eff) + e.ci)) * 1.1, pc = (v) => 50 + v / M * 50;
+      body.appendChild(h('div', { class: 'eff-row eff-hd' }, [h('span', { class: 'lab' }, ['']), h('span', { class: 'val' }, ['Effect']), h('div', { class: 'eff-scale' }, [h('span', {}, [unitDiff(o, -M)]), h('span', {}, ['none']), h('span', {}, [unitDiff(o, M)])])]));
+      shown.forEach((e, i) => {
+        const col = !e.sig ? COL.soft : e.good === false ? COL.red : e.good === true ? COL.green : COL.cyan;
+        const track = h('div', { class: 'eff-track' }, [h('i', { class: 'z' }), h('i', { class: 'ci', style: 'left:' + clamp(pc(e.eff - e.ci), 0, 100) + '%;width:' + (clamp(pc(e.eff + e.ci), 0, 100) - clamp(pc(e.eff - e.ci), 0, 100)) + '%;background:' + col }), h('i', { class: 'dot', style: 'left:' + clamp(pc(e.eff), 0, 100) + '%;background:' + col + ';box-shadow:0 0 0 3px color-mix(in srgb, ' + col + ' 25%, transparent),0 0 10px ' + col + ';animation-delay:' + (i * 60) + 'ms' })]);
+        const row = h('button', { class: 'eff-row' + (e.sig ? '' : ' ns') + (EF.open === e.d ? ' open' : ''), type: 'button' }, [h('span', { class: 'lab' }, [EFF_LABEL[e.d] || axisName(e.d)]), h('span', { class: 'val', style: e.sig ? 'color:' + col : '' }, [unitDiff(o, e.eff) + ' ' + unitPM(o, e.ci)]), track]);
+        row.addEventListener('click', () => { EF.open = EF.open === e.d ? null : e.d; paint(); });
+        body.appendChild(row); if (EF.open === e.d) body.appendChild(effectDetail(o, e));
+      });
+      const best = list.find((e) => e.sig && e.good === false), helps = list.find((e) => e.sig && e.good === true);
+      body.appendChild(h('div', { class: 'hud-foot' }, [(best ? 'Biggest cost to your ' + (on === 'HRV' ? 'HRV' : lowerFirst(on)) + ': ' + lowerFirst(EFF_LABEL[best.d] || axisName(best.d)) + ' (' + unitDiff(o, best.eff) + '). ' : '') + (helps ? 'Biggest help: ' + lowerFirst(EFF_LABEL[helps.d] || axisName(helps.d)) + ' (' + unitDiff(o, helps.eff) + '). ' : '') + 'For scale, your ' + (on === 'HRV' ? 'HRV' : lowerFirst(on)) + ' normally moves ' + unitPM(o, sdY) + ' from night to night. Faded rows are not clear yet. Tap a row to see the nights behind it. Habits that tend to happen together (drinking and late nights) can share credit; an experiment separates them.']));
+    }
+    paint(); return card;
+  }
+
+  // ---- tonight's forecast: one model per result, fitted on deviations from your normal so all the levers are weighed together
+  function fitForecast(o) {
+    const L = computeLinks(), S = H.S, n = S.dates.length, y = L.detr(o);
+    const liftOK = (S.lifts || []).length >= 8;
+    const X = [['bedtime', (i) => L.detr('bedtime')[i]], ['over_pint', (i) => L.col('over_pint')[i - 1]], ['load', (i) => { const v = L.col('load')[i - 1]; return v == null ? null : v; }]].concat(liftOK ? [['lift', (i) => L.col('lift')[i - 1]]] : []);
+    const rows = [], Y = [];
+    for (let i = 1; i < n; i++) { if (y[i] == null) continue; const r = X.map(([, f]) => f(i)); if (r[0] == null || r[1] == null) continue; rows.push(r.map((v) => (v == null ? 0 : v))); Y.push(y[i]); }
+    const k = X.length; if (rows.length < 60) return null;
+    const mx = X.map((_, j) => mean(rows.map((r) => r[j]))), my = mean(Y), A = Array.from({ length: k }, () => new Array(k).fill(0)), bv = new Array(k).fill(0);
+    rows.forEach((r, t) => { for (let a = 0; a < k; a++) { bv[a] += (r[a] - mx[a]) * (Y[t] - my); for (let c = 0; c < k; c++) A[a][c] += (r[a] - mx[a]) * (r[c] - mx[c]); } });
+    for (let a = 0; a < k; a++) A[a][a] += 1e-6 * (A[a][a] || 1);
+    // solve A beta = bv (Gaussian elimination)
+    const M_ = A.map((r, i) => r.concat([bv[i]]));
+    for (let c = 0; c < k; c++) { let p = c; for (let r = c + 1; r < k; r++) if (Math.abs(M_[r][c]) > Math.abs(M_[p][c])) p = r; [M_[c], M_[p]] = [M_[p], M_[c]]; const pv = M_[c][c] || 1e-9; for (let r = 0; r < k; r++) if (r !== c) { const f = M_[r][c] / pv; for (let q = c; q <= k; q++) M_[r][q] -= f * M_[c][q]; } }
+    const beta = M_.map((r, i) => r[k] / (r[i] || 1e-9));
+    let rss = 0; rows.forEach((r, t) => { let p = my; for (let a = 0; a < k; a++) p += beta[a] * (r[a] - mx[a]); rss += (Y[t] - p) ** 2; });
+    const recent = L.col(o).filter((v) => v != null).slice(-28), normal = mean(recent);
+    const bedRecent = L.col('bedtime').filter((v) => v != null).slice(-28), bedNorm = mean(bedRecent);
+    return { o, X: X.map(([kk]) => kk), beta, mx, my, sd: Math.sqrt(rss / Math.max(1, rows.length - k - 1)), n: rows.length, normal, bedNorm, liftOK };
+  }
+  function predict(F, plan) {
+    const v = { bedtime: plan.bed - F.bedNorm, over_pint: plan.drinks >= 2 ? 1 : 0, load: plan.load, lift: plan.lift ? 1 : 0 };
+    let p = F.my; F.X.forEach((k, a) => { p += F.beta[a] * (v[k] - F.mx[a]); }); return F.normal + p;
+  }
+  const FC = { plan: null };
+  function forecastCard(A) {
+    const card = panel('Tonight’s forecast', null, 'span2 a-fore');
+    const outs = [['avg_hrv', 'HRV'], ['sleep_rhr', 'Resting HR'], ['sleep_score', 'Sleep score']].filter(([k]) => H.MK[k]);
+    const Fs = outs.map(([k, t]) => [fitForecast(k), t]).filter(([F]) => F);
+    if (!Fs.length) { card.appendChild(h('div', { class: 'hud-msg' }, ['Not enough nights yet for a forecast.'])); return card; }
+    card.appendChild(h('div', { class: 'hud-cap' }, ['Set tonight’s plan to see what tomorrow morning’s numbers are likely to be, based on how nights like it have gone for you.']));
+    const S = H.S, L = computeLinks(), loads = L.col('load').filter((v) => v != null && v > 0).sort((a, b) => a - b), q = (f) => (loads.length ? loads[Math.floor(f * (loads.length - 1))] : 0);
+    const TRAIN = [['none', 'Rest', 0], ['easy', 'Easy', q(.3)], ['moderate', 'Moderate', q(.6)], ['hard', 'Hard', q(.9)]];
+    const todayLoad = S.D[A.calToday] && S.D[A.calToday].load, todayT = todayLoad > 0 ? TRAIN.reduce((a, b) => (Math.abs(b[2] - todayLoad) < Math.abs(a[2] - todayLoad) ? b : a))[0] : 'none';
+    const P = FC.plan || (FC.plan = { bed: Math.round((Fs[0][0].bedNorm) * 4) / 4, drinks: 0, train: todayT, lift: (S.lifts || []).some((l) => l.date === A.calToday) });
+    const tiles = h('div', { class: 'fc-tiles' }), helps = h('div', { class: 'hud-list' });
+    const planOf = (p) => ({ bed: p.bed, drinks: p.drinks, load: (TRAIN.find((t) => t[0] === p.train) || TRAIN[0])[2], lift: p.lift });
+    function paint() {
+      tiles.innerHTML = ''; helps.innerHTML = '';
+      Fs.forEach(([F, t]) => { const pr = predict(F, planOf(P)), d = pr - F.normal, b = betterOf(F.o), good = b ? Math.sign(d) === b : null, small = Math.abs(d) < F.sd * .15;
+        tiles.appendChild(h('div', { class: 'fc-tile ' + (small ? '' : good ? 'up' : 'dn') }, [h('div', { class: 'k' }, [t]), h('div', { class: 'v' }, [fmtV(F.o, pr)]), h('div', { class: 'd' }, [small ? 'about normal' : unitDiff(F.o, d) + ' vs normal']), h('div', { class: 'r' }, ['likely ' + fmtV(F.o, pr - 1.28 * F.sd).replace(/ (ms|bpm|pts)$/, '') + '–' + fmtV(F.o, pr + 1.28 * F.sd)])])); });
+      // the single change that helps HRV (or the first result) most
+      const F0 = Fs[0][0], base = predict(F0, planOf(P)), b0 = betterOf(F0.o) || 1, opts = [];
+      [22.5, 23, 23.5].forEach((bt) => { if (bt < P.bed) opts.push(['In bed by ' + H.clock(bt), Object.assign({}, P, { bed: bt })]); });
+      if (P.drinks >= 2) opts.push(['Stop at one drink', Object.assign({}, P, { drinks: 1 })]);
+      TRAIN.forEach((tr) => { if (tr[0] !== P.train) opts.push([(tr[0] === 'none' ? 'Rest instead of training' : tr[1] + ' training instead'), Object.assign({}, P, { train: tr[0] })]); });
+      const ranked = opts.map(([txt, p]) => [txt, (predict(F0, planOf(p)) - base) * b0]).filter(([, g]) => g > F0.sd * .05).sort((a, b) => b[1] - a[1]).slice(0, 3);
+      if (!ranked.length) helps.appendChild(h('div', { class: 'hud-msg' }, ['This plan is already about as good as it gets for tomorrow.']));
+      ranked.forEach(([txt, g]) => helps.appendChild(h('div', { class: 'hud-row good' }, [h('div', { class: 'txt' }, [txt + ': ' + Fs[0][1] + ' ' + unitDiff(F0.o, g * b0)])])));
+    }
+    const sBed = slider('Bedtime', 21.5, 26, .25, P.bed, (x) => H.clock(x), (x) => { P.bed = x; paint(); });
+    const sDr = slider('Drinks tonight (pints)', 0, 6, 1, P.drinks, (x) => (x === 0 ? 'None' : x + (x === 1 ? ' pint' : ' pints')), (x) => { P.drinks = x; paint(); });
+    const tCh = chips(TRAIN.map(([k, t]) => [k, t]), (k) => { P.train = k; paint(); }, P.train);
+    const lCh = Fs[0][0].liftOK ? chips([['no', 'No'], ['yes', 'Yes']], (k) => { P.lift = k === 'yes'; paint(); }, P.lift ? 'yes' : 'no') : h('div', { class: 'hud-msg' }, ['Lifting joins the forecast once 8 sessions are logged (' + (S.lifts || []).length + ' so far).']);
+    card.appendChild(tiles);
+    card.appendChild(h('div', { class: 'hud-try' }, [h('div', { class: 'hud-sub first' }, ['Tonight’s plan']), sBed, sDr, h('div', { class: 'st' }, ['Training today']), tCh, h('div', { class: 'st' }, ['Lifted today']), lCh]));
+    card.appendChild(h('div', { class: 'hud-sub' }, ['What would help most'])); card.appendChild(helps);
+    card.appendChild(h('div', { class: 'hud-foot' }, ['Weighs bedtime, drinking and training together from ' + Fs[0][0].n + ' nights, so each gets its own share. "Likely" is the range most nights land in. Training uses Garmin and Strava load, which ' + (A.actGap != null && A.actGap > 10 ? 'has not synced since ' + H.fmtDay(A.lastAct) + '.' : 'is up to date.')]));
+    paint(); return card;
+  }
+
+  // ---- experiments: a planned change, judged against your normal before it started
+  const EXP_T = [['drink_weeknights', 'No drinks Sun–Thu'], ['drink_none', 'No drinks at all'], ['bed_2300', 'In bed by 23:00'], ['lift3', 'Lift 3 times a week'], ['custom', 'Something else']];
+  const XP = { rows: null, loading: false, err: '', form: false, del: null };
+  function expEval(x, todayStr) {
+    const S = H.S, s0 = H.dayNum(x.start_date), e0 = H.dayNum(x.stopped_at || x.end_date), t0 = H.dayNum(todayStr), upto = Math.min(e0, t0), days = Math.max(0, upto - s0 + 1), total = e0 - s0 + 1;
+    const vals = (k, a, b) => { const out = []; for (let d = a; d <= b; d++) { const r = S.D[H.dayStr(d)]; if (r && num(r[k])) out.push(r[k]); } return out; };
+    const res = (x.outcomes || ['avg_hrv', 'sleep_rhr', 'sleep_score']).filter((k) => H.MK[k]).map((k) => { const during = vals(k, s0 + 1, upto + 1), before = vals(k, s0 - 28, s0); if (during.length < 3 || before.length < 7) return { k, n: during.length };
+      const md = mean(during), mb = mean(before), ci = 1.96 * Math.sqrt((variance(during, md) || 0) / during.length + (variance(before, mb) || 0) / before.length); return { k, md, mb, diff: md - mb, ci, n: during.length, clear: Math.abs(md - mb) > ci }; });
+    let adh = null; const dr = (d) => { const r = S.D[H.dayStr(d)]; return r ? r.over_pint : null; };
+    if (x.kind === 'drink_weeknights' || x.kind === 'drink_none') { let ok = 0, all = 0; for (let d = s0; d <= upto; d++) { const wd = new Date((d) * 864e5).getUTCDay(); if (x.kind === 'drink_weeknights' && (wd === 5 || wd === 6)) continue; const v = dr(d); if (v == null) continue; all++; if (!v) ok++; } adh = all ? [ok, all, 'nights kept'] : null; }
+    if (x.kind === 'bed_2300') { let ok = 0, all = 0; for (let d = s0 + 1; d <= upto + 1; d++) { const r = S.D[H.dayStr(d)]; if (!r || !num(r.bedtime)) continue; all++; if (r.bedtime <= 23.1) ok++; } adh = all ? [ok, all, 'nights in bed by 23:00'] : null; }
+    if (x.kind === 'lift3') { const n_ = (S.lifts || []).filter((l) => l.date >= x.start_date && l.date <= H.dayStr(upto)).length, wk = Math.max(1, days / 7); adh = [n_, Math.round(wk * 3), 'sessions of the target'] ; }
+    return { days, total, res, adh, done: t0 >= e0 || !!x.stopped_at };
+  }
+  function experimentsCard(A, rerender) {
+    const card = panel('Experiments', null, 'span2 a-exp'), body = h('div', {}); card.appendChild(h('div', { class: 'hud-cap' }, ['Your history can’t fully separate habits that come together. A test can: change one thing for a few weeks, and see if your numbers move more than they normally would.'])); card.appendChild(body);
+    function paint() {
+      body.innerHTML = '';
+      if (XP.rows == null) { body.appendChild(h('div', { class: 'hud-scan' }, [XP.err ? 'Could not load experiments: ' + XP.err : 'Loading…'])); return; }
+      XP.rows.forEach((x) => { const E = expEval(x, A.calToday), pct = Math.min(100, Math.round(E.days / E.total * 100));
+        const box = h('div', { class: 'xp' }, [h('div', { class: 'xp-h' }, [h('b', {}, [x.title]), h('span', {}, [H.fmtShort(H.dayNum(x.start_date)) + ' → ' + H.fmtShort(H.dayNum(x.stopped_at || x.end_date))])]), h('div', { class: 'xp-bar' }, [h('i', { style: 'width:' + pct + '%' })]), h('div', { class: 'xp-sub' }, [E.done ? 'Finished' : 'Day ' + E.days + ' of ' + E.total + (E.adh ? ' · ' + E.adh[0] + ' of ' + E.adh[1] + ' ' + E.adh[2] : '')])]);
+        E.res.forEach((r) => { const on = OUT_SHORT[r.k] || H.MK[r.k].l; if (r.diff == null) { box.appendChild(h('div', { class: 'xp-r' }, [h('span', {}, [on]), h('span', { class: 'dim' }, ['too early (' + r.n + ' nights)'])])); return; }
+          const b = betterOf(r.k), good = b ? Math.sign(r.diff) === b : null, verdict = !r.clear ? (E.days < 14 ? 'no clear change yet' : 'no clear change') : good ? 'clearly better' : 'clearly worse';
+          box.appendChild(h('div', { class: 'xp-r ' + (r.clear ? (good ? 'up' : 'dn') : '') }, [h('span', {}, [on]), h('span', { class: 'n' }, [fmtV(r.k, r.mb) + ' → ' + fmtV(r.k, r.md)]), h('span', { class: 'v' }, [unitDiff(r.k, r.diff) + ' ' + unitPM(r.k, r.ci) + ' · ' + verdict])])); });
+        const acts = h('div', { class: 'hud-row2' });
+        if (!E.done) { const stop = h('button', { class: 'hud-btn', type: 'button' }, ['End now']); stop.addEventListener('click', () => H.supa.from('health_experiments').update({ stopped_at: A.calToday }).eq('id', x.id).then((r) => { if (!r.error) { x.stopped_at = A.calToday; paint(); } })); acts.appendChild(stop); }
+        const del = h('button', { class: 'hud-btn', type: 'button' }, [XP.del === x.id ? 'Tap again to delete' : 'Delete']); del.addEventListener('click', () => { if (XP.del !== x.id) { XP.del = x.id; paint(); return; } H.supa.from('health_experiments').delete().eq('id', x.id).then((r) => { if (!r.error) { XP.rows = XP.rows.filter((q) => q.id !== x.id); XP.del = null; paint(); } }); }); acts.appendChild(del);
+        box.appendChild(acts); body.appendChild(box); });
+      if (!XP.rows.length && !XP.form) body.appendChild(h('div', { class: 'hud-msg' }, ['No experiments yet. A good first one: no drinks Sunday to Thursday for three weeks, since drinking shows the clearest link with your numbers.']));
+      if (!XP.form) { const nb = h('button', { class: 'hud-play', type: 'button' }, [h('b', {}, ['+']), h('span', {}, ['Start an experiment', h('small', {}, ['Pick a change and a length; the app does the comparison'])])]); nb.addEventListener('click', () => { XP.form = true; paint(); }); body.appendChild(nb); return; }
+      const F_ = { kind: 'drink_weeknights', weeks: 3, title: '' }; const ti = h('input', { type: 'text', class: 'hud-in', placeholder: 'Describe the change', style: 'display:none' });
+      const kc = chips(EXP_T, (k) => { F_.kind = k; ti.style.display = k === 'custom' ? '' : 'none'; }, F_.kind), wc = chips([[2, '2 weeks'], [3, '3 weeks'], [4, '4 weeks']], (w) => { F_.weeks = w; }, 3);
+      const go = h('button', { class: 'hud-btn on', type: 'button' }, ['Start today']), cancel = h('button', { class: 'hud-btn', type: 'button' }, ['Cancel']);
+      cancel.addEventListener('click', () => { XP.form = false; paint(); });
+      go.addEventListener('click', () => { const title = F_.kind === 'custom' ? (ti.value || '').trim() : (EXP_T.find((t) => t[0] === F_.kind) || [])[1]; if (!title) { ti.focus(); return; } go.textContent = 'Starting…';
+        const row = { title: title.slice(0, 80), kind: F_.kind, start_date: A.calToday, end_date: H.addDays(A.calToday, F_.weeks * 7 - 1), outcomes: ['avg_hrv', 'sleep_rhr', 'sleep_score'] };
+        H.supa.from('health_experiments').insert(row).select().single().then((r) => { if (r.error) { go.textContent = 'Failed: ' + r.error.message; return; } XP.rows.unshift(r.data); XP.form = false; paint(); }); });
+      body.appendChild(h('div', { class: 'hud-try' }, [h('div', { class: 'hud-sub first' }, ['New experiment']), h('div', { class: 'st' }, ['Change']), kc, ti, h('div', { class: 'st' }, ['Length']), wc, h('div', { class: 'hud-row2' }, [go, cancel]), h('p', { class: 'hint' }, ['Compared with your four weeks before the start. Keep everything else as normal as you can.'])]));
+    }
+    if (XP.rows == null && !XP.loading) { XP.loading = true; H.supa.from('health_experiments').select('*').order('start_date', { ascending: false }).then((r) => { XP.loading = false; if (r.error) { XP.err = r.error.message; XP.rows = null; } else XP.rows = r.data || []; paint(); }, (e) => { XP.loading = false; XP.err = String(e); paint(); }); }
+    paint(); return card;
+  }
+
+  // ---- timeline: a measure over time, your normal band, and what happened along the way
+  const TLs = { k: 'avg_hrv', days: 90 };
+  function timelineCard(A) {
+    const card = panel('Timeline', null, 'span4 a-time');
+    card.appendChild(h('div', { class: 'hud-cap' }, ['A measure over time against your normal (the shaded band), with what you did marked underneath. Hover or tap for a day’s details.']));
+    const ctl = h('div', { class: 'hud-ctl' }, [chips(OUT_PICK.filter(([k]) => H.MK[k]), (k) => { TLs.k = k; draw(); }, TLs.k), chips([[30, '30 d'], [90, '90 d'], [180, '6 mo'], [365, '1 yr']], (d) => { TLs.days = d; draw(); }, TLs.days)]);
+    const wrap = h('div', { class: 'tl-wrap' }), read = h('div', { class: 'hud-read tl-read' }, [' ']); card.appendChild(ctl); card.appendChild(wrap); card.appendChild(read);
+    function draw() {
+      wrap.innerHTML = ''; const S = H.S, k = TLs.k, endN = H.dayNum(A.calToday), startN = endN - TLs.days + 1, days = []; for (let d = startN; d <= endN; d++) days.push(d);
+      const val = (d) => { const r = S.D[H.dayStr(d)]; return r && num(r[k]) ? r[k] : null; };
+      // normal: trailing 28-day mean and spread, as on the rest of the page
+      const band = days.map((d) => { const v = []; for (let j = d - 28; j < d; j++) { const x = val(j); if (x != null) v.push(x); } if (v.length < 7) return null; const m = mean(v); return [m, Math.sqrt(variance(v, m) || 0)]; });
+      const avg7 = days.map((d) => { const v = []; for (let j = d - 6; j <= d; j++) { const x = val(j); if (x != null) v.push(x); } return v.length >= 3 ? mean(v) : null; });
+      const all = days.map(val).filter((v) => v != null).concat(band.filter(Boolean).flatMap(([m, s_]) => [m - s_, m + s_])); if (!all.length) { wrap.appendChild(h('div', { class: 'hud-msg' }, ['No data in this range.'])); return; }
+      const W = Math.max(320, wrap.clientWidth || 900), lanes = [['Drinks', COL.amber], ['Lifts', COL.cyan], ['Runs', COL.green], ['Rides', COL.violet]], LH = 15, Hh = 220 + lanes.length * LH + 30, pl = 46, pr = 12, pt = 12, ch = 200, iw = W - pl - pr;
+      let lo = Math.min(...all), hi = Math.max(...all); const pad = (hi - lo) * .08 || 1; lo -= pad; hi += pad;
+      const xS = (d) => pl + (d - startN + .5) / days.length * iw, yS = (v) => pt + ch - (v - lo) / (hi - lo) * ch;
+      const svg = sv('svg', { viewBox: '0 0 ' + W + ' ' + Hh, class: 'hud-svg tl', width: W, height: Hh });
+      svg.appendChild(sv('defs', {}, [sv('filter', { id: 'tlg', x: '-20%', y: '-50%', width: '140%', height: '200%' }, [sv('feGaussianBlur', { stdDeviation: '2.5', result: 'b' }), sv('feMerge', {}, [sv('feMergeNode', { in: 'b' }), sv('feMergeNode', { in: 'SourceGraphic' })])]), sv('linearGradient', { id: 'tlf', x1: 0, x2: 0, y1: 0, y2: 1 }, [sv('stop', { offset: '0', 'stop-color': COL.cyan, 'stop-opacity': '.22' }), sv('stop', { offset: '1', 'stop-color': COL.cyan, 'stop-opacity': '0' })])]));
+      tickVals(k, lo, hi, 5).forEach((v) => { svg.appendChild(sv('line', { x1: pl, x2: W - pr, y1: yS(v), y2: yS(v), class: 'grid' })); const t = sv('text', { x: pl - 6, y: yS(v) + 3, class: 'ax', 'text-anchor': 'end' }); t.textContent = tickText(k, v); svg.appendChild(t); });
+      // trips as bands
+      (S.trips || []).forEach((t) => { const a = Math.max(startN, H.dayNum(t.start_date)), b = Math.min(endN, H.dayNum(t.end_date)); if (a > b) return; svg.appendChild(sv('rect', { x: xS(a) - iw / days.length / 2, y: pt, width: (b - a + 1) * iw / days.length, height: ch, fill: COL.amber, opacity: .1 })); const tt = sv('text', { x: xS(a) + 2, y: pt + 10, class: 'ax amber' }); tt.textContent = t.place; svg.appendChild(tt); });
+      // normal band
+      let up = '', dn = ''; band.forEach((b, j) => { if (!b) return; const x = xS(days[j]); up += (up ? 'L' : 'M') + x + ' ' + yS(b[0] + b[1]); dn = 'L' + x + ' ' + yS(b[0] - b[1]) + dn; });
+      if (up) svg.appendChild(sv('path', { d: up + dn.replace(/^L/, 'L') + 'Z', class: 'band' }));
+      let nl = ''; band.forEach((b, j) => { if (b) nl += (nl ? 'L' : 'M') + xS(days[j]) + ' ' + yS(b[0]); }); if (nl) svg.appendChild(sv('path', { d: nl, class: 'normal' }));
+      // daily values and the 7-day line with a soft glow
+      days.forEach((d) => { const v = val(d); if (v != null) svg.appendChild(sv('circle', { cx: xS(d), cy: yS(v), r: TLs.days > 180 ? 1.6 : 2.4, class: 'pt' })); });
+      let ln = '', area = ''; avg7.forEach((v, j) => { if (v == null) return; const x = xS(days[j]), y = yS(v); ln += (ln ? 'L' : 'M') + x + ' ' + y; }); 
+      if (ln) { const first = ln.match(/^M([\d.]+)/)[1], last = ln.match(/([\d.]+) [\d.]+$/)[1]; area = ln + 'L' + last + ' ' + (pt + ch) + 'L' + first + ' ' + (pt + ch) + 'Z'; svg.appendChild(sv('path', { d: area, fill: 'url(#tlf)' })); const p_ = sv('path', { d: ln, class: 'line', filter: 'url(#tlg)' }); svg.appendChild(p_); requestAnimationFrame(() => { try { const L_ = p_.getTotalLength(); p_.style.strokeDasharray = L_; p_.style.strokeDashoffset = L_; requestAnimationFrame(() => { p_.style.transition = 'stroke-dashoffset 1.4s ease'; p_.style.strokeDashoffset = 0; }); } catch (e) {} }); }
+      // month ticks
+      let lastM = ''; days.forEach((d) => { const dt = new Date(d * 864e5), m = dt.toLocaleDateString('en-GB', { month: 'short', timeZone: 'UTC' }), lab = TLs.days <= 31 ? (dt.getUTCDay() === 1 ? dt.getUTCDate() + ' ' + m : '') : (m !== lastM ? m : ''); if (!lab) return; lastM = m; svg.appendChild(sv('line', { x1: xS(d), x2: xS(d), y1: pt + ch, y2: pt + ch + 4, class: 'grid' })); const t = sv('text', { x: xS(d) + 2, y: pt + ch + 14, class: 'ax' }); t.textContent = lab; svg.appendChild(t); });
+      // event lanes
+      const ly = (i) => pt + ch + 24 + i * LH;
+      lanes.forEach(([t, c], i) => { const tx = sv('text', { x: pl - 6, y: ly(i) + 4, class: 'ax', 'text-anchor': 'end' }); tx.textContent = t; svg.appendChild(tx); svg.appendChild(sv('line', { x1: pl, x2: W - pr, y1: ly(i), y2: ly(i), class: 'lane' })); });
+      const mark = (d, i, c, big) => svg.appendChild(sv('rect', { x: xS(d) - Math.max(1.5, iw / days.length * .35), y: ly(i) - (big ? 5 : 4), width: Math.max(3, iw / days.length * .7), height: big ? 10 : 8, rx: 2, fill: c }));
+      days.forEach((d) => { const r = S.D[H.dayStr(d)]; if (r && r.over_pint === 1) mark(d, 0, COL.amber, num(r.pints) && r.pints >= 3); });
+      (S.lifts || []).forEach((l) => { const d = H.dayNum(l.date); if (d >= startN && d <= endN) mark(d, 1, COL.cyan); });
+      S.acts.forEach((a) => { const d = H.dayNum(H.localDate(a.start_time)); if (d < startN || d > endN) return; if (/run/i.test(a.sport || '')) mark(d, 2, COL.green); else if (/ride/i.test(a.sport || '')) mark(d, 3, COL.violet); });
+      (S.events || []).forEach((e) => { const d = H.dayNum(e.date); if (d < startN || d > endN) return; svg.appendChild(sv('line', { x1: xS(d), x2: xS(d), y1: pt, y2: pt + ch, class: 'ev' })); const t = sv('text', { x: xS(d) + 3, y: pt + ch - 4, class: 'ax amber' }); t.textContent = e.label; svg.appendChild(t); });
+      // cursor
+      const cur = sv('line', { x1: 0, x2: 0, y1: pt, y2: Hh - 6, class: 'cur', visibility: 'hidden' }); svg.appendChild(cur);
+      const move = (ev) => { const r = svg.getBoundingClientRect(), x = (ev.clientX - r.left) / r.width * W; const d = clamp(Math.round(startN + (x - pl) / iw * days.length - .5), startN, endN), ds = H.dayStr(d), R_ = S.D[ds] || {}, b = band[d - startN];
+        cur.setAttribute('x1', xS(d)); cur.setAttribute('x2', xS(d)); cur.setAttribute('visibility', 'visible');
+        const ev_ = [R_.over_pint === 1 ? (num(R_.pints) ? R_.pints + ' pints' : 'over a pint') : null, (S.lifts || []).filter((l) => l.date === ds).map((l) => l.name)[0], S.acts.filter((a) => H.localDate(a.start_time) === ds).map((a) => (a.sport || 'activity').toLowerCase())[0], (S.trips || []).filter((t) => t.start_date <= ds && t.end_date >= ds).map((t) => 'away: ' + t.place)[0]].filter(Boolean);
+        read.textContent = H.fmtDay(ds) + '  ·  ' + H.MK[k].l + ' ' + fmtV(k, R_[k]) + (b ? '  (normal ' + fmtV(k, b[0]) + ')' : '') + (ev_.length ? '  ·  ' + ev_.join(', ') : ''); };
+      svg.addEventListener('pointermove', move); svg.addEventListener('pointerdown', move);
+      wrap.appendChild(svg);
+    }
+    requestAnimationFrame(draw); card._redraw = draw; return card;
   }
 
   // ======================================================================
@@ -1137,25 +1385,10 @@
     pat.appendChild(pl); pat.appendChild(h('div', { class: 'hud-foot' }, ['Only differences unlikely to be chance are shown, strongest first. They are associations, not proof of cause: drinking and travel, for example, often happen together.']));
 
     // training balance + shifts, stacked in one column
-    // ---- what moves what: every input against every overnight result
     const LKs = computeLinks();
-    const lk = panel('What moves what', null, 'span2 a-links');
-    lk.appendChild(h('div', { class: 'hud-cap' }, ['How strongly each thing you do goes with each overnight result in your own data. Each night is compared with your previous four weeks, so slow drifts don’t count.']));
-    const strong = LKs.list.filter((e) => e.sig && e.o !== 'total_sleep_min').slice(0, 6), ll = h('div', { class: 'hud-list' });
-    if (!strong.length) ll.appendChild(h('div', { class: 'hud-msg' }, ['No clear links yet.']));
-    strong.forEach((e) => ll.appendChild(h('div', { class: 'hud-row ' + (e.good === true ? 'good' : e.good === false ? 'bad' : '') }, [h('div', { class: 'txt' }, [linkText(e) + '.']), h('div', { class: 'meta' }, [h('span', { class: 'bar' }, [h('i', { style: 'width:' + Math.round(Math.min(1, Math.abs(e.rho) / .5) * 100) + '%' })]), 'strength ' + Math.abs(e.rho).toFixed(2) + ' · ' + e.n + ' nights'])])));
-    lk.appendChild(h('div', { class: 'hud-sub first' }, ['Strongest links'])); lk.appendChild(ll);
-    // the full grid; tap a square to explore it on the response surface
-    const tbl = h('table', { class: 'hud-matrix' }), hr = h('tr', {}, [h('th', {}, [''])]); LKs.outs.forEach((o) => hr.appendChild(h('th', {}, [OUT_SHORT[o] || o]))); tbl.appendChild(hr);
-    LKs.drv.forEach((d) => { const tr = h('tr', {}, [h('th', { class: 'rl' }, [axisName(d)])]);
-      LKs.outs.forEach((o) => { const e = LKs.M[d] && LKs.M[d][o]; if (!e) { tr.appendChild(h('td', { class: 'na' }, [''])); return; }
-        const a_ = Math.min(1, Math.abs(e.rho) / .45), col = e.good === false ? COL.red : e.good === true ? COL.green : COL.cyan;
-        const td = h('td', { class: e.sig ? 'sig' : 'ns', title: linkText(e) + ' (strength ' + Math.abs(e.rho).toFixed(2) + ', ' + e.n + ' nights)' + (e.sig ? '' : ', not clear'), style: e.sig ? 'background:color-mix(in srgb, ' + col + ' ' + Math.round(15 + a_ * 70) + '%, transparent)' : '' }, [e.sig ? (e.rho > 0 ? '+' : '−') + Math.abs(e.rho).toFixed(2).replace(/^0/, '') : '·']);
-        td.addEventListener('click', () => { const other = LKs.topFor(o, 3, [d])[0]; SF.auto = false; SF.z = o; SF.x = d; SF.y = other ? other.d : (d === 'bedtime' ? 'steps' : 'bedtime'); const y = window.scrollY; render(); window.scrollTo(0, y); setTimeout(() => { const c = document.querySelector('.a-surf'); if (c) c.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 50); });
-        tr.appendChild(td); }); tbl.appendChild(tr); });
-    lk.appendChild(h('div', { class: 'hud-sub' }, ['Every combination'])); lk.appendChild(h('div', { class: 'hud-mwrap' }, [tbl]));
-    lk.appendChild(h('div', { class: 'hud-foot' }, ['Green squares go with a better result, red with a worse one; the stronger the colour, the stronger the link (0 none, 1 perfect; in sleep data 0.2 is already a real effect). A dot means no clear link. Tap a square to open that pair on the response surface. These are associations, not proof of cause.']));
-    grid.appendChild(lk);
+    // the new flat cards: forecast and effects next to readiness, then the timeline and experiments
+    grid.appendChild(forecastCard(A)); grid.appendChild(effectsCard());
+    const tlCard = timelineCard(A); grid.appendChild(tlCard); grid.appendChild(experimentsCard(A));
     // the 3D views open on the strongest links unless you have picked your own measures
     if (CL.auto && LKs.bestOut) { const t3 = LKs.topFor(LKs.bestOut, 3, null, true); if (t3.length === 3) { CL.c = LKs.bestOut; CL.x = t3[0].d; CL.y = t3[1].d; CL.z = t3[2].d; } }
     if (SF.auto && LKs.bestOut) { const t2 = LKs.topFor(LKs.bestOut, 2); if (t2.length === 2) { SF.z = LKs.bestOut; SF.x = t2[0].d; SF.y = t2[1].d; } }
@@ -1174,16 +1407,10 @@
     sh.appendChild(h('div', { class: 'hud-cap' }, ['Measures whose last 4 weeks clearly differ from the 4 weeks before.']));
     if (!A.shifts.length) sl.appendChild(h('div', { class: 'hud-msg' }, ['Nothing has moved clearly.']));
     A.shifts.forEach((s_) => sl.appendChild(h('div', { class: 'hud-row ' + (s_.good === true ? 'good' : s_.good === false ? 'bad' : '') }, [h('div', { class: 'txt' }, [H.MK[s_.k].l + ': ' + fmtV(s_.k, s_.ma) + ' over the last 4 weeks, ' + fmtDiff(s_.k, s_.diff) + ' on the 4 before.']), h('div', { class: 'meta' }, [h('span', { class: 'bar' }, [h('i', { style: 'width:' + Math.round(clamp(Math.abs(s_.t) / 6, .1, 1) * 100) + '%' })])])])));
-    sh.appendChild(sl); sideCol.appendChild(sh); sideCol.appendChild(pat);
+    sh.appendChild(sl); sideCol.appendChild(sh);
 
     // 3D views
-    const cctl = h('div', { class: 'hud-ctl' });
-    [['x', 'Left-right'], ['y', 'Height'], ['z', 'Front-back'], ['c', 'Colour']].forEach(([a_, t]) => cctl.appendChild(metricSelect(Array.from(new Set(CLOUD_KEYS.concat(DRV, OUTL))), CL[a_], (val) => { CL[a_] = val; CL.auto = false; redraw('cloud'); }, t)));
-    const rsel = h('select', { class: 'hud-sel', 'aria-label': 'Range' }); [[90, '3 months'], [365, '1 year'], [0, 'All']].forEach(([d, t]) => { const o = h('option', { value: d }, [t]); if (CL.range === d) o.selected = true; rsel.appendChild(o); });
-    rsel.addEventListener('change', () => { CL.range = +rsel.value; redraw('cloud'); }); cctl.appendChild(h('label', { class: 'hud-pick' }, [h('span', {}, ['Range']), rsel]));
     const autoBtn = (obj) => { const b_ = h('button', { class: 'hud-chip' + (obj.auto ? ' on' : ''), type: 'button' }, [obj.auto ? 'Showing strongest links' : 'Show strongest links']); b_.addEventListener('click', () => { obj.auto = true; const y = window.scrollY; render(); window.scrollTo(0, y); }); return b_; };
-    cctl.appendChild(autoBtn(CL));
-    const cloudC = viewCard('Day cloud', 'What your good days have in common: every day placed by three measures and coloured by a fourth.', 'span4 a-cloud', cctl, 'wide'); grid.appendChild(cloudC.card);
 
     const sctl = h('div', { class: 'hud-ctl' });
     sctl.appendChild(metricSelect(DRV, SF.x, (val) => { SF.x = val; SF.auto = false; redraw('surf'); }, 'Input 1')); sctl.appendChild(metricSelect(DRV, SF.y, (val) => { SF.y = val; SF.auto = false; redraw('surf'); }, 'Input 2')); sctl.appendChild(metricSelect(SURF_OUT, SF.z, (val) => { SF.z = val; SF.auto = false; redraw('surf'); }, 'Outcome'));
@@ -1192,7 +1419,7 @@
 
     const terC = viewCard('Year at a glance', 'Every measure, week by week for a year, against your usual.', 'span4 a-ter', null, 'wide tallish'); grid.appendChild(terC.card);
 
-    const cards = { core: coreC, cloud: cloudC, surf: surfC, ter: terC }, fns = { core: viewCore, cloud: viewCloud, surf: viewSurface, ter: viewTerrain };
+    const cards = { core: coreC, surf: surfC, ter: terC }, fns = { core: viewCore, surf: viewSurface, ter: viewTerrain };
     function draw(k) {
       const vc = cards[k], before = views.length; fns[k](vc.stage, A); const v = views[views.length - 1]; if (views.length === before) return; v.kind = k;
       v.home = { p: v.camera.position.clone(), t: v.controls.target.clone() }; fill(vc, v);
@@ -1213,12 +1440,13 @@
 
   if (window.matchMedia) { const mq = matchMedia('(prefers-color-scheme: dark)'); const onScheme = () => { if (visible) render(); }; mq.addEventListener ? mq.addEventListener('change', onScheme) : mq.addListener(onScheme); }
   let rz = null;
-  window.addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => views.forEach((v) => v.alive && v.resize()), 150); });
+  window.addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => { views.forEach((v) => v.alive && v.resize()); document.querySelectorAll('.a-time').forEach((c) => c._redraw && c._redraw()); }, 150); });
   window.HCommand = {
     attach(bridge) { H = bridge; },
     render() { render(); },
     onTab(name) { visible = name === 'command'; if (!visible) endTour(); document.body.classList.toggle('hudmode', visible); if (!visible) views.forEach((v) => v.release && v.release()); },
     analyse() { return analyse(); },
+    _effects(o) { return effectsFor(o); }, _fit(o) { return fitForecast(o); },
     _views: views
   };
 })();
