@@ -661,6 +661,18 @@ svg.hm text.ev { fill: var(--ink-soft); paint-order: stroke; stroke: var(--surfa
     function roll(key, out, win, div) { for (var i = win - 1; i < S.dates.length; i++) { var s = 0, ok = true; for (var j = i - win + 1; j <= i; j++) { var v = S.D[S.dates[j]][key]; if (v == null) { ok = false; break; } s += v; } if (ok) S.D[S.dates[i]][out] = s / (div || 1); } }
     roll('run_km', 'run_km_7d', 7, 1); roll('run_km', 'run_km_28d', 28, 4); roll('ride_km', 'ride_km_7d', 7, 1); roll('active_min', 'active_min_7d', 7, 1); roll('load', 'load_7d', 7, 1); roll('load', 'load_28d', 28, 4);
     roll('lift_sets', 'lift_sets_7d', 7, 1); roll('lift_kg', 'lift_kg_7d', 7, 1); roll('over_pint', 'over_pint_7d', 7, 1); roll('over_pint', 'over_pint_28d', 28, 1); roll('pints', 'pints_7d', 7, 1); roll('pints', 'pints_28d', 28, 4);
+    // Ring changes: a new ring can read HRV on a different scale. Readings from before each change are
+    // rescaled by the ratio of median HRV in up to 28 nights either side, so the whole history is comparable.
+    // The stored data is untouched; S.ringCal records what was applied.
+    S.ringCal = [];
+    (S.events || []).filter(function (e) { return e.kind === 'device'; }).map(function (e) { return e.date; }).sort().reverse().forEach(function (cut) {
+      var bef = [], aft = []; S.dates.forEach(function (d) { var v = S.D[d].avg_hrv; if (v == null) return; if (d <= cut) bef.push(v); else aft.push(v); });
+      bef = bef.slice(-28); aft = aft.slice(0, 28); if (bef.length < 10 || aft.length < 10) { S.ringCal.push({ date: cut, f: null, nb: bef.length, na: aft.length }); return; }
+      var md = function (a) { var b = a.slice().sort(function (x, y) { return x - y; }), m = b.length >> 1; return b.length % 2 ? b[m] : (b[m - 1] + b[m]) / 2; }, f = md(aft) / md(bef);
+      if (!(f > 0) || Math.abs(f - 1) < .05) { S.ringCal.push({ date: cut, f: 1, nb: bef.length, na: aft.length }); return; }
+      S.dates.forEach(function (d) { var o = S.D[d]; if (d <= cut && o.avg_hrv != null) { if (o.avg_hrv_raw == null) o.avg_hrv_raw = o.avg_hrv; o.avg_hrv = Math.round(o.avg_hrv * f); } });
+      S.ringCal.push({ date: cut, f: f, nb: bef.length, na: aft.length });
+    });
   }
 
   // ================= Lifting (read from the Lift app's records; this app never writes them) =================
@@ -1445,7 +1457,7 @@ svg.hm text.ev { fill: var(--ink-soft); paint-order: stroke; stroke: var(--surfa
       left.appendChild(h('div', { class: 'card' }, [h('div', { class: 'lbl', style: 'margin-bottom:6px' }, ['Recent']), rt])); }
     // events
     var ec = h('div', { class: 'card', style: 'margin-bottom:10px' }); right.appendChild(ec); ec.appendChild(h('div', { class: 'lbl', style: 'margin-bottom:8px' }, ['Add a life event']));
-    var ed = h('input', { type: 'date', value: todayLocal() }), el = h('input', { type: 'text', placeholder: 'e.g. Met Aiza, started new job, moved flat' }), ek = h('select', {}); [['life', 'Life'], ['training', 'Training'], ['health', 'Health'], ['work', 'Work']].forEach(function (a) { ek.appendChild(h('option', { value: a[0] }, [a[1]])); });
+    var ed = h('input', { type: 'date', value: todayLocal() }), el = h('input', { type: 'text', placeholder: 'e.g. Met Aiza, started new job, moved flat' }), ek = h('select', {}); [['life', 'Life'], ['training', 'Training'], ['health', 'Health'], ['work', 'Work'], ['device', 'Device (e.g. new ring)']].forEach(function (a) { ek.appendChild(h('option', { value: a[0] }, [a[1]])); });
     ec.appendChild(h('div', { class: 'formrow' }, [ed, ek])); ec.appendChild(h('div', { style: 'margin-bottom:8px' }, [el]));
     var add = h('button', { class: 'pill', type: 'button', style: 'width:100%' }, ['Add event']); add.addEventListener('click', function () { if (!el.value.trim() || !ed.value) { toast('Add a date and a label'); return; }
       supa.from('health_events').insert({ date: ed.value, label: el.value.trim(), kind: ek.value }).select().then(function (res) { if (res.error) { toast('Could not add: ' + res.error.message); return; } S.events = S.events.concat(res.data); S.events.sort(function (a, b) { return a.date < b.date ? -1 : 1; }); toast('Added'); renderLog(); }); }); ec.appendChild(add);

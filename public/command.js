@@ -1337,7 +1337,7 @@
     if (!A) { p.appendChild(h('div', { class: 'hud-card' }, ['No data yet.'])); return; }
     const now = new Date();
     p.appendChild(h('header', { class: 'hud-top' }, [
-      h('div', {}, [h('div', { class: 'hud-brand' }, ['Command']), h('div', { class: 'hud-status' }, [h('i', { class: 'pulse ' + A.level }), 'Last night '  + H.fmtDay(A.day) + (A.actGap != null && A.actGap > 10 ? ' · activity feed ' + A.actGap + ' days behind' : '')])]),
+      h('div', {}, [h('div', { class: 'hud-brand' }, ['Command']), h('div', { class: 'hud-status' }, [h('i', { class: 'pulse ' + A.level }), 'Last night '  + H.fmtDay(A.day) + (A.actGap != null && A.actGap > 10 ? ' · activity feed ' + A.actGap + ' days behind' : '') + (H.S.ringCal || []).filter((c) => c.f && c.f !== 1).map((c) => ' · HRV up to ' + H.fmtShort(H.dayNum(c.date)) + ' rescaled ×' + c.f.toFixed(2) + ' to match the new ring').join('')])]),
       h('div', { class: 'hud-clock' }, [now.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }).toUpperCase(), h('b', {}, [now.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })])])
     ]));
     const grid = h('div', { class: 'hud-grid' }); p.appendChild(grid);
