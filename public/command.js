@@ -247,6 +247,57 @@
   }
 
   // ======================================================================
+  // Link engine: how strongly each thing you do goes with each overnight result.
+  // Day-time inputs are paired with the night after; night measures with the same night.
+  // Every value is compared with its own trailing four-week average first, so slow drifts
+  // (a season, a year-long HRV rise) cannot make unrelated things look linked.
+  // ======================================================================
+  const LAG = { load: 1, load_7d: 1, active_min: 1, active_min_7d: 1, steps: 1, run_km: 1, ride_km: 1, lift: 1, lift_sets: 1, lift_sets_7d: 1, lift_kg: 1, pints: 1, over_pint: 1, pints_7d: 1, over_pint_7d: 1, stress: 1, mood: 1, energy: 1, movement_index: 1 };
+  const lagOf = (k) => LAG[k] || 0;
+  const DRV = ['bedtime', 'total_sleep_min', 'steps', 'active_min', 'load', 'load_7d', 'run_km', 'lift_sets', 'lift_sets_7d', 'over_pint', 'pints', 'over_pint_7d', 'stress', 'mood', 'energy', 'away', 'post_trip', 'temp_dev_c'];
+  const OUTL = ['avg_hrv', 'sleep_rhr', 'recovery_index', 'sleep_score', 'deep_min', 'total_sleep_min'];
+  const OUT_SHORT = { avg_hrv: 'HRV', sleep_rhr: 'Resting HR', recovery_index: 'Recovery', sleep_score: 'Sleep score', deep_min: 'Deep sleep', total_sleep_min: 'Sleep time' };
+  const BIN = { over_pint: 1, away: 1, post_trip: 1, lift: 1 };
+  const FAMILY = { over_pint: 'drink', pints: 'drink', over_pint_7d: 'drink', pints_7d: 'drink', load: 'load', load_7d: 'load', active_min: 'load', run_km: 'load', lift_sets: 'lift', lift_sets_7d: 'lift', away: 'trip', post_trip: 'trip' };
+  const BINW = { over_pint: ['after drinking over a pint', 'after not drinking'], away: ['away from home', 'at home'], post_trip: ['within two weeks of a trip', 'not after a trip'], lift: ['after a lifting day', 'after a non-lifting day'] };
+  const WEEK_SUBJ = { over_pint_7d: 'More drinking days in the past week', pints_7d: 'More pints in the past week', load_7d: 'More training in the past week', lift_sets_7d: 'More lifting in the past week', active_min_7d: 'More training time in the past week' };
+  // pairs where one is partly calculated from the other: always linked, so not an insight
+  const MECH = { total_sleep_min: ['deep_min', 'sleep_score', 'recovery_index'], temp_dev_c: ['recovery_index'], bedtime: ['sleep_score'] };
+  const betterOf = (k) => (H.MK[k] && H.MK[k].better) || (k === 'deep_min' || k === 'rem_min' ? 1 : 0);
+  function axisName(k) { if (!H.MK[k]) return k; const l = H.MK[k].l.replace(/ \((day|count)\)$/, '').replace(/ \(1 = yes\)$/, ''); return lagOf(k) && !/_7d$/.test(k) ? l + ', day before' : l; }
+  function rankArr(a) { const idx = a.map((v, i) => [v, i]).sort((x, y) => x[0] - y[0]), r = new Array(a.length); let i = 0; while (i < idx.length) { let j = i; while (j + 1 < idx.length && idx[j + 1][0] === idx[i][0]) j++; const rr = (i + j) / 2 + 1; for (let q = i; q <= j; q++) r[idx[q][1]] = rr; i = j + 1; } return r; }
+  function spearman(xs, ys) { const n = xs.length; if (n < 3) return null; const rx = rankArr(xs), ry = rankArr(ys), mx = (n + 1) / 2; let sxy = 0, sxx = 0, syy = 0; for (let i = 0; i < n; i++) { const a = rx[i] - mx, b = ry[i] - mx; sxy += a * b; sxx += a * a; syy += b * b; } return sxx && syy ? sxy / Math.sqrt(sxx * syy) : null; }
+  let LK = null;
+  function computeLinks() {
+    const S = H.S, dates = S.dates, n = dates.length, key = n + '|' + (S.lifts || []).length + '|' + dates[n - 1] + '|' + S.acts.length; if (LK && LK.key === key) return LK;
+    const raw = {}, dev = {};
+    const col = (k) => raw[k] || (raw[k] = dates.map((d) => (num(S.D[d][k]) ? S.D[d][k] : null)));
+    const detr = (k) => { if (dev[k]) return dev[k]; const a = col(k), out = new Array(n).fill(null), buf = []; for (let i = 0; i < n; i++) { if (a[i] != null && buf.length >= 7) out[i] = a[i] - mean(buf); if (a[i] != null) { buf.push(a[i]); if (buf.length > 28) buf.shift(); } } return (dev[k] = out); };
+    const pairs = (d, o) => { const x = detr(d), y = detr(o), L_ = lagOf(d) - lagOf(o), xs = [], ys = []; for (let i = Math.max(0, L_); i < n; i++) { const xv = x[i - L_], yv = y[i]; if (xv != null && yv != null) { xs.push(xv); ys.push(yv); } } return [xs, ys]; };
+    const drv = DRV.filter((k) => H.MK[k] && col(k).filter((v) => v != null).length >= 40 && new Set(col(k).filter((v) => v != null)).size > 1);
+    const outs = OUTL.filter((k) => H.MK[k] && col(k).filter((v) => v != null).length >= 40);
+    const M = {}, list = [];
+    drv.forEach((d) => { M[d] = {}; outs.forEach((o) => { if (d === o || (MECH[d] && MECH[d].indexOf(o) >= 0)) return; const [xs, ys] = pairs(d, o); if (xs.length < 40) return; const rho = spearman(xs, ys); if (rho == null) return; const t = rho * Math.sqrt((xs.length - 2) / Math.max(1e-9, 1 - rho * rho)), b = betterOf(o); const e = { d, o, rho, n: xs.length, t, sig: Math.abs(t) >= 2, good: b ? Math.sign(rho) === b : null }; M[d][o] = e; list.push(e); }); });
+    list.sort((a, b) => Math.abs(b.rho) - Math.abs(a.rho));
+    const sameDay = (a, b) => { const [xs, ys] = pairs(a, b); return xs.length >= 30 ? Math.abs(spearman(xs, ys) || 0) : 0; };
+    function topFor(o, k, not, cont) {
+      const cand = list.filter((e) => e.o === o && (!not || not.indexOf(e.d) < 0)), out = [], fam = (x) => FAMILY[x] || x;
+      cand.forEach((e) => { if (out.length >= k) return; if (BIN[e.d] && (cont || !e.sig)) return; if (out.some((q) => fam(q.d) === fam(e.d) || sameDay(q.d, e.d) > .6)) return; out.push(e); });
+      return out;
+    }
+    const pref = ['avg_hrv', 'recovery_index', 'sleep_score', 'sleep_rhr', 'deep_min'].filter((o) => outs.indexOf(o) >= 0);
+    const score = (o) => topFor(o, 3, null, true).reduce((s_, e) => s_ + (e.sig ? Math.abs(e.rho) : 0), 0);
+    const bestOut = pref.slice().sort((a, b) => score(b) - score(a))[0] || pref[0];
+    return (LK = { key, M, list, drv, outs, topFor, bestOut });
+  }
+  function linkText(e) {
+    const d = e.d, dl = H.MK[d].l.replace(/ \((day|count)\)$/, '').replace(/ \(1 = yes\)$/, '');
+    const subj = WEEK_SUBJ[d] ? WEEK_SUBJ[d] : d === 'bedtime' ? 'A later bedtime' : d === 'total_sleep_min' ? 'More sleep' : d === 'temp_dev_c' ? 'A warmer skin temperature' : BIN[d] ? ({ over_pint: 'Drinking over a pint', away: 'Sleeping away from home', post_trip: 'The two weeks after a trip', lift: 'A lifting day' })[d] : 'More ' + lowerFirst(dl);
+    const pos = e.rho > 0, ol = OUT_SHORT[e.o] || H.MK[e.o].l;
+    return subj + (lagOf(d) && !WEEK_SUBJ[d] ? ' the day before' : '') + ' goes with ' + (pos ? 'higher ' : 'lower ') + (ol === 'HRV' ? 'HRV' : lowerFirst(ol)) + ' that night';
+  }
+
+  // ======================================================================
   // DOM helpers
   // ======================================================================
   function h(tag, attrs, kids) {
@@ -258,7 +309,7 @@
   function panel(title, extra, cls) { const p = h('section', { class: 'hud-card ' + (cls || '') }); p.appendChild(h('div', { class: 'hud-ttl' }, [h('span', {}, [title]), extra || null])); return p; }
   function metricSelect(keys, val, onChange, label) {
     const s = h('select', { class: 'hud-sel', 'aria-label': label });
-    keys.forEach((k) => { if (!H.MK[k]) return; const o = h('option', { value: k }, [H.MK[k].l]); if (k === val) o.selected = true; s.appendChild(o); });
+    keys.forEach((k) => { if (!H.MK[k]) return; const o = h('option', { value: k }, [axisName(k)]); if (k === val) o.selected = true; s.appendChild(o); });
     s.addEventListener('change', () => onChange(s.value)); return h('label', { class: 'hud-pick' }, [h('span', {}, [label]), s]);
   }
 
@@ -312,6 +363,9 @@
     v.resize = () => { const w = W(), hh = Hh(); renderer.setSize(w, hh); labels.setSize(w, hh); camera.aspect = w / hh; camera.updateProjectionMatrix(); };
     v.dispose = () => { v.alive = false; controls.dispose(); scene.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) [].concat(o.material).forEach((m) => { if (m.map) m.map.dispose(); m.dispose(); }); }); renderer.dispose(); renderer.forceContextLoss && renderer.forceContextLoss(); };
     const io = new IntersectionObserver((en) => { v.onScreen = en[0].isIntersecting; }, { threshold: 0 }); io.observe(host); v.io = io;
+    // follow the frame's size, so a graph laid out before the page settles still fills it
+    let lw = 0, lh = 0; const ro = window.ResizeObserver ? new ResizeObserver(() => { const w = host.clientWidth, hh = host.clientHeight; if (v.alive && w && (w !== lw || hh !== lh)) { lw = w; lh = hh; v.resize(); } }) : null; if (ro) ro.observe(host);
+    const io0 = io.disconnect.bind(io); io.disconnect = () => { io0(); if (ro) ro.disconnect(); };
     views.push(v); return v;
   }
   function label(text, cls, pos) { const d = document.createElement('div'); d.className = 'hud-l ' + (cls || ''); d.textContent = text; const o = new CSS2D.CSS2DObject(d); if (pos) o.position.set(...pos); return o; }
@@ -338,9 +392,13 @@
   const PRI = (el) => { const c = el.className; return /core-num|card|ringlab/.test(c) ? 6 : /hot/.test(c) ? 5 : /core-sub/.test(c) ? 4 : /axis/.test(c) ? 3 : /row|small/.test(c) ? 2 : 1; };
   function declutter(v) {
     const box = v.labels.domElement, hb = box.getBoundingClientRect(), els = Array.prototype.slice.call(box.children), items = [];
-    els.forEach((el) => { el.style.visibility = ''; if (el.style.display === 'none' || !el.textContent) return; const inner = el.firstElementChild && el.classList.contains('row') ? el.firstElementChild : el, r = inner.getBoundingClientRect(); if (!r.width) return; items.push({ el, r, p: PRI(el) }); });
+    els.forEach((el) => { el.style.visibility = ''; if (el.dataset.nudged) { el.style.translate = ''; delete el.dataset.nudged; } if (el.style.display === 'none' || !el.textContent) return; const inner = el.firstElementChild && el.classList.contains('row') ? el.firstElementChild : el, r = inner.getBoundingClientRect(); if (!r.width) return; items.push({ el, r, p: PRI(el) }); });
     items.sort((a, b) => b.p - a.p); const kept = [];
-    items.forEach((it) => { const r = it.r, out = r.left < hb.left + 2 || r.right > hb.right - 2 || r.top < hb.top + 2 || r.bottom > hb.bottom - 2, hit = kept.some((k) => r.left < k.right + 3 && r.right > k.left - 3 && r.top < k.bottom + 1 && r.bottom > k.top - 1);
+    items.forEach((it) => { let r = it.r;
+      // axis names and highlighted values are pushed back inside the frame rather than hidden
+      if (it.p >= 3 && it.p < 6 && r.width < hb.width - 8 && r.height < hb.height - 8) { const dx = r.left < hb.left + 3 ? hb.left + 3 - r.left : r.right > hb.right - 3 ? hb.right - 3 - r.right : 0, dy = r.top < hb.top + 3 ? hb.top + 3 - r.top : r.bottom > hb.bottom - 3 ? hb.bottom - 3 - r.bottom : 0;
+        if (dx || dy) { it.el.style.translate = dx + 'px ' + dy + 'px'; it.el.dataset.nudged = '1'; r = { left: r.left + dx, right: r.right + dx, top: r.top + dy, bottom: r.bottom + dy }; } }
+      const out = r.left < hb.left + 2 || r.right > hb.right - 2 || r.top < hb.top + 2 || r.bottom > hb.bottom - 2, hit = kept.some((k) => r.left < k.right + 3 && r.right > k.left - 3 && r.top < k.bottom + 1 && r.bottom > k.top - 1);
       if ((out && it.p < 6) || hit) it.el.style.visibility = 'hidden'; else kept.push(r); });
   }
   let looping = false;
@@ -540,11 +598,12 @@
   }
 
   // ---- 2. Day cloud
-  const CLOUD_KEYS = ['avg_hrv', 'sleep_rhr', 'sleep_score', 'recovery_index', 'total_sleep_min', 'deep_min', 'bedtime', 'steps', 'load', 'load_7d', 'active_min_7d', 'lift_sets_7d', 'pints_7d', 'over_pint_7d', 'temp_dev_c', 'mood', 'stress', 'energy'];
-  const CL = { x: 'bedtime', y: 'steps', z: 'total_sleep_min', c: 'recovery_index', range: 365 };
+  const CLOUD_KEYS = ['away', 'over_pint', 'pints', 'stress', 'active_min', 'run_km', 'lift_sets', 'avg_hrv', 'sleep_rhr', 'sleep_score', 'recovery_index', 'total_sleep_min', 'deep_min', 'bedtime', 'steps', 'load', 'load_7d', 'active_min_7d', 'lift_sets_7d', 'pints_7d', 'over_pint_7d', 'temp_dev_c', 'mood', 'stress', 'energy'];
+  const CL = { x: 'bedtime', y: 'steps', z: 'total_sleep_min', c: 'recovery_index', range: 365, auto: true };
   function viewCloud(host, A) {
     const v = makeView(host, { cam: [3.3, 2.3, 3.9], spinSpeed: .45, pickR: .12, minD: 2 }), sc = v.scene;
-    let data = rows([CL.x, CL.y, CL.z, CL.c]); const lastN = H.dayNum(A.day);
+    const lagMap = {}; [CL.x, CL.y, CL.z, CL.c].forEach((k) => { lagMap[k] = -lagOf(k); });
+    let data = rows([CL.x, CL.y, CL.z, CL.c], lagMap); const lastN = H.dayNum(A.day);
     if (CL.range) data = data.filter((r) => H.dayNum(r.d) > lastN - CL.range);
     if (data.length < 10) { v.read.textContent = 'Not enough days with all four measures. Pick other axes.'; return; }
     const R = {}; [CL.x, CL.y, CL.z, CL.c].forEach((k) => { R[k] = axisRange(data.map((r) => r[k])); });
@@ -563,7 +622,7 @@
     const tl = label('LATEST ' + H.fmtShort(H.dayNum(last.d)), 'small hot'); tl.position.set(lp[0], lp[1] + .28, lp[2]);
     // axes box
     const b = 1.5, tkC = (k) => axTicks(k, R[k][0], R[k][1], (x_) => map(k, x_));
-    const A3 = makeAxes(sc, { x: [-b, b], y: [-b, b], z: [-b, b] }, { x: { ticks: tkC(CL.x), title: H.MK[CL.x].l }, y: { ticks: tkC(CL.y), title: H.MK[CL.y].l }, z: { ticks: tkC(CL.z), title: H.MK[CL.z].l } });
+    const A3 = makeAxes(sc, { x: [-b, b], y: [-b, b], z: [-b, b] }, { x: { ticks: tkC(CL.x), title: axisName(CL.x) }, y: { ticks: tkC(CL.y), title: axisName(CL.y) }, z: { ticks: tkC(CL.z), title: axisName(CL.z) } });
     const axL = [A3.edges.x, A3.edges.y, A3.edges.z]; v.axes = A3;
     const sel = new THREE.Mesh(new THREE.RingGeometry(.13, .17, 32), new THREE.MeshBasicMaterial({ color: COL.amber, side: THREE.DoubleSide, transparent: true, opacity: 0 })); sc.add(sel);
     const info = (r) => H.fmtDay(r.d) + '  ' + [CL.x, CL.y, CL.z, CL.c].map((k) => H.MK[k].l + ' ' + fmtV(k, r[k])).join(' · ');
@@ -572,13 +631,14 @@
     const cv = data.map((r) => r[CL.c]), lo3 = quantile(cv, 1 / 3), hi3 = quantile(cv, 2 / 3), neutral = !better;
     const top = data.filter((r) => (better === -1 ? r[CL.c] <= lo3 : r[CL.c] >= hi3)), bot = data.filter((r) => (better === -1 ? r[CL.c] >= hi3 : r[CL.c] <= lo3));
     const cn = lowerFirst(H.MK[CL.c].l), good = neutral ? 'high-' + cn + ' days (cyan)' : 'best ' + cn + ' days (green)', bad = neutral ? 'low-' + cn + ' days (violet)' : 'worst (red)';
-    const axes = [CL.x, CL.y, CL.z].filter((k, i, a) => k !== CL.c && a.indexOf(k) === i).map((k) => { const all = data.map((r) => r[k]), s_ = Math.sqrt(variance(all, mean(all))) || 1, m1 = median(top.map((r) => r[k])), m0 = median(bot.map((r) => r[k])); return { k, m1, m0, e: (m1 - m0) / s_ }; }).sort((a, b) => Math.abs(b.e) - Math.abs(a.e));
+    const axes = [CL.x, CL.y, CL.z].filter((k, i, a) => k !== CL.c && a.indexOf(k) === i).map((k) => { const all = data.map((r) => r[k]), s_ = Math.sqrt(variance(all, mean(all))) || 1, avg = BIN[k] ? mean : median, m1 = avg(top.map((r) => r[k])), m0 = avg(bot.map((r) => r[k])); return { k, m1, m0, e: (m1 - m0) / s_ }; }).sort((a, b) => Math.abs(b.e) - Math.abs(a.e));
     v.takeaway = [];
     if (axes.length && top.length >= 5 && bot.length >= 5) {
       const a0 = axes[0];
       v.takeaway.push(Math.abs(a0.e) >= .3 ? ['Clearest difference: ', H.MK[a0.k].l + ' is typically ' + fmtV(a0.k, a0.m1) + ' on your ' + good + ', against ' + fmtV(a0.k, a0.m0) + ' on your ' + bad + '.'] : ['No clear split: ', 'none of these measures differs much between your ' + good + ' and ' + bad + '. Try other measures.']);
       axes.slice(Math.abs(a0.e) >= .3 ? 1 : 0).forEach((a) => v.takeaway.push([H.MK[a.k].l + ': ', fmtV(a.k, a.m1) + ' against ' + fmtV(a.k, a.m0) + (Math.abs(a.e) < .3 ? ' (little difference).' : '.')]));
     }
+    if (CL.auto && LK && LK.M[CL.x]) { const rs = [CL.x, CL.y, CL.z].map((k) => LK.M[k] && LK.M[k][CL.c]).filter(Boolean); v.takeaway.unshift(['Picked for you: ', 'of everything tracked, these three have the strongest links with ' + cn + ' in your data (strength ' + rs.map((e) => Math.abs(e.rho).toFixed(2)).join(', ') + '). Each dot is a night, with the day before\u2019s inputs.']); }
     v.takeaway.push(['Latest day: ', H.fmtShort(H.dayNum(last.d)) + ', ' + cn + ' ' + fmtV(CL.c, last[CL.c]) + (last[CL.c] >= hi3 ? ' (top third of days).' : last[CL.c] <= lo3 ? ' (bottom third of days).' : ' (middle third).')]);
     v.legendEl = gradientLegend(H.MK[CL.c].l, fmtV(CL.c, R[CL.c][0]), fmtV(CL.c, R[CL.c][1]), better);
     v.how = ['Every dot is one day from the last ' + (CL.range ? (CL.range === 365 ? 'year' : Math.round(CL.range / 30) + ' months') : 'all your data') + '.',
@@ -607,7 +667,7 @@
     v.look = (w) => { v.fly(LOOK[w][0], LOOK[w][1], 1300); if (v.lchips) v.lchips.select(w); };
     let hlAx = -1, hlT = 0; v.pulseAxis = (i) => { hlAx = i; hlT = performance.now() / 1000; };
     const xi = { [CL.x]: 0, [CL.y]: 1, [CL.z]: 2 };
-    const nx = H.MK[CL.x].l, ny = H.MK[CL.y].l, nz = H.MK[CL.z].l;
+    const nx = axisName(CL.x), ny = axisName(CL.y), nz = axisName(CL.z);
     v.fchips = chips([['all', 'All days'], ['best', neutral ? 'High ' + cn : 'Best third'], ['worst', neutral ? 'Low ' + cn : 'Worst third'], ['split', 'Best vs worst']], (m) => v.setFilter(m), 'split');
     v.schips = chips([['on', 'On'], ['off', 'Off']], (x_) => v.setShadows(x_ === 'on'), 'on');
     v.lchips = chips([['iso', '3D'], ['front', nx + ' × ' + ny], ['side', nz + ' × ' + ny], ['top', nx + ' × ' + nz]], (w) => v.look(w), 'iso');
@@ -675,11 +735,11 @@
   // ---- 3. Response surface: how two inputs together line up with an outcome (kernel-smoothed, your data only)
   const SURF_IN = { load: 1, load_7d: 1, active_min: 1, steps: 1, lift_sets: 1, lift_sets_7d: 1, pints: 1, over_pint_7d: 1, pints_7d: 1, stress: 1, mood: 1, bedtime: 0, total_sleep_min: 0, temp_dev_c: 0 };
   const SURF_OUT = ['avg_hrv', 'sleep_rhr', 'recovery_index', 'sleep_score', 'deep_min', 'total_sleep_min'];
-  const SF = { x: 'load', y: 'bedtime', z: 'avg_hrv' };
+  const SF = { x: 'load', y: 'bedtime', z: 'avg_hrv', auto: true };
   function viewSurface(host, A) {
     const v = makeView(host, { cam: [5, 4.2, 5.4], spinSpeed: .35, target: [0, -.2, 0] }), sc = v.scene;
     // inputs measured on a day pair with the outcome the following night; night measures pair with the same night
-    const lx = SURF_IN[SF.x], ly = SURF_IN[SF.y];
+    const lx = lagOf(SF.x), ly = lagOf(SF.y);
     const S = H.S, data = [];
     S.dates.forEach((d, i) => { const a = S.D[d], dn = S.dates[i + 1], b = dn ? S.D[dn] : null;
       const xv = lx ? a[SF.x] : (b ? b[SF.x] : null), yv = ly ? a[SF.y] : (b ? b[SF.y] : null), zv = b ? b[SF.z] : null;
@@ -709,7 +769,7 @@
     const pg = new THREE.BufferGeometry(); pg.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     const specks = new THREE.Points(pg, new THREE.PointsMaterial({ size: .06, color: COL.ink, map: dotTexture(), transparent: true, opacity: .55, depthWrite: false })); sc.add(specks);
     const hs = size / 2;
-    const nm = (k, l) => H.MK[k].l.replace(/ \(day\)$/, '') + (l ? ' the day before' : '');
+    const nm = (k) => axisName(k);
     const yTop = zmap(Rz[1]) + .25;
     const A3 = makeAxes(sc, { x: [-hs, hs], y: [-1.6, yTop], z: [-hs, hs] }, {
       x: { ticks: axTicks(SF.x, Rx[0], Rx[1], (x_) => (clamp((x_ - Rx[0]) / (Rx[1] - Rx[0]), 0, 1) - .5) * size), title: nm(SF.x, lx) },
@@ -717,11 +777,13 @@
       y: { ticks: axTicks(SF.z, Rz[0], Rz[1], (z_) => zmap(z_), 4), title: H.MK[SF.z].l + ' that night' } });
     v.axes = A3;
     // best and worst corner of the well-supported part of the surface
+    const at = (k, name, val) => (BINW[k] ? BINW[k][val >= .5 ? 0 : 1].replace('after not drinking', 'after no drinking') : 'with ' + name + ' near ' + fmtV(k, val));
     const zn = lowerFirst(H.MK[SF.z].l), xn = lowerFirst(nm(SF.x, lx)), yn = lowerFirst(nm(SF.y, ly)), zsd = Math.sqrt(variance(data.map((r) => r.z), mean(data.map((r) => r.z)))) || 1;
     v.takeaway = [];
+    if (SF.auto && LK && LK.M[SF.x] && LK.M[SF.x][SF.z]) v.takeaway.push(['Picked for you: ', 'these two inputs have the strongest links with ' + zn + ' in your data (strength ' + [SF.x, SF.y].map((k) => LK.M[k] && LK.M[k][SF.z] ? Math.abs(LK.M[k][SF.z].rho).toFixed(2) : '-').join(' and ') + ').']);
     const sup = grid.filter((g) => g.n >= 3); if (sup.length) { const key = (g) => better === -1 ? -g.z : g.z, best = sup.reduce((a, b) => (key(b) > key(a) ? b : a)), worst = sup.reduce((a, b) => (key(b) < key(a) ? b : a));
-      v.takeaway.push(['Best ' + zn + ': ', 'about ' + fmtV(SF.z, best.z) + ', on nights with ' + xn + ' near ' + fmtV(SF.x, best.X) + ' and ' + yn + ' near ' + fmtV(SF.y, best.Y) + '.']);
-      v.takeaway.push(['Worst: ', 'about ' + fmtV(SF.z, worst.z) + ', with ' + xn + ' near ' + fmtV(SF.x, worst.X) + ' and ' + yn + ' near ' + fmtV(SF.y, worst.Y) + '.']); }
+      v.takeaway.push(['Best ' + zn + ': ', 'about ' + fmtV(SF.z, best.z) + ', on nights ' + at(SF.x, xn, best.X) + ' and ' + at(SF.y, yn, best.Y) + '.']);
+      v.takeaway.push(['Worst: ', 'about ' + fmtV(SF.z, worst.z) + ', on nights ' + at(SF.x, xn, worst.X) + ' and ' + at(SF.y, yn, worst.Y) + '.']); }
     // each input on its own: the surface averaged over the other input, low quarter against high quarter
     const side = (pick) => { let a = 0, b = 0; grid.forEach((g) => { if (pick(g)) { a += g.n * g.z; b += g.n; } }); return b > 1 ? a / b : null; };
     [[SF.x, xn, (g) => g.X <= Rx[0] + (Rx[1] - Rx[0]) * .25, (g) => g.X >= Rx[0] + (Rx[1] - Rx[0]) * .75, Rx], [SF.y, yn, (g) => g.Y <= Ry[0] + (Ry[1] - Ry[0]) * .25, (g) => g.Y >= Ry[0] + (Ry[1] - Ry[0]) * .75, Ry]].forEach(([k, name, lo_, hi_, R_]) => {
@@ -949,10 +1011,20 @@
       st.push({ say: 'Use the week slider in the Try it panel to step through the year. The table shows each measure for that week against your usual.', go: () => { v.highlight(null, null); v.go('home'); } });
       return st;
     };
-    let fly = false, flyT0 = 0; v.toggleFly = () => { fly = !fly; v._flying = fly; flyT0 = performance.now() / 1000; v.controls.autoRotate = false; if (!fly) v.go('home'); return fly; };
+    // labels that travel with the camera in fly mode: measure names, the week being passed, and the scale
+    const flyG = new THREE.Group(); flyG.visible = false; sc.add(flyG);
+    const flyRows = keys.map((k, ri) => { const l = label(H.MK[k].l.replace(/ \((day|count|1 = yes)\)$/, ''), 'tick'); flyG.add(l); return [ri, l]; });
+    const flySd = sdTicks.map(([y, txt]) => { const l = label(txt, 'tick'); flyG.add(l); return [y, l]; });
+    const flyWk = label('', 'axis'); flyG.add(flyWk);
+    const flyBar = new THREE.Line(lineGeo([[0, -1.6, 0], [0, 1.6, 0]]), new THREE.LineBasicMaterial({ color: COL.cyan, transparent: true, opacity: .8 })); flyG.add(flyBar);
+    let fly = false, flyT0 = 0; v.toggleFly = () => { fly = !fly; v._flying = fly; flyG.visible = fly; flyT0 = performance.now() / 1000; v.controls.autoRotate = false; if (!fly) v.go('home'); return fly; };
     v.tick = (t) => { A3.update(v.camera.position); const f = ((t * .06) % 1), x = -W / 2 + f * W; scan.position.x = x; wall.position.set(x, 1.1, 0);
       const ci = Math.floor(f * cols.length); if (ci !== v._ci) { v._ci = ci; if (!v._locked) { const here = cells.filter((c) => c.ci === ci); v.read.textContent = 'w/c ' + H.fmtShort(cols[ci]) + '  ' + (here.length ? here.filter((c) => Math.abs(c.z) >= 1).map((c) => H.MK[c.k].l + (c.signed >= 0 ? ' ▲' : ' ▼')).join(' · ') || 'all near normal' : 'no data'); } }
-      if (fly) { const ft = (t - flyT0) * .05 % 1, fx = -W / 2 + ft * W; v.camera.position.set(fx - 2.5, 2.2, Dp / 2 + 2.6); v.controls.target.set(fx + 1.5, 0, 0); } };
+      if (fly) { const ft = (t - flyT0) * .05 % 1, fx = -W / 2 + ft * W; v.camera.position.set(fx - 2.5, 2.2, Dp / 2 + 2.6); v.controls.target.set(fx + 1.5, 0, 0);
+        const ax_ = fx + 1.5, ci_ = clamp(Math.floor((ax_ + W / 2) / cw), 0, cols.length - 1);
+        flyRows.forEach(([ri, l]) => l.position.set(fx + .3, .08, rowZ(ri)));
+        flySd.forEach(([y, l]) => l.position.set(ax_ + .15, y, -Dp / 2 - .05)); flyBar.position.set(ax_, 0, -Dp / 2 - .05);
+        flyWk.position.set(ax_, 2.15, -Dp / 2); flyWk.element.textContent = 'Week of ' + H.fmtShort(cols[ci_]); } };
     v.onPick = (ray) => { const hit = ray.intersectObject(inst)[0]; if (!hit || hit.instanceId == null) return; const c = cells[hit.instanceId]; v._locked = true;
       v.read.textContent = H.MK[c.k].l + ', w/c ' + H.fmtShort(c.n) + ': ' + fmtV(c.k, c.m) + ' (' + (c.z >= 0 ? '+' : '') + c.z.toFixed(1) + ' SD vs your normal)'; setTimeout(() => { v._locked = false; }, 4000);
       const top_ = c.signed >= 0 ? c.hgt + .012 : -c.hgt - .012; A3.spike([colX(c.ci), top_, rowZ(c.ri)], { x: 'w/c ' + H.fmtShort(c.n), z: H.MK[c.k].l, y: (c.signed >= 0 ? '+' : '') + c.signed.toFixed(1) + ' SD' }); };
@@ -1028,7 +1100,7 @@
       if (cap) card.appendChild(h('div', { class: 'hud-cap' }, [cap]));
       if (ctl) card.appendChild(ctl);
       const stage = h('div', { class: 'hud-stage ' + (stageCls || '') }), take = h('div', { class: 'hud-take' }), leg = h('div', {}), how = h('details', { class: 'hud-how' }), play = h('div', {}), tryHost = h('div', {});
-      const sideEl = h('div', { class: 'hud-side' }, [play, tryHost, take, leg, how]); card.appendChild(h('div', { class: 'hud-body' }, [stage, sideEl]));
+      const sideEl = h('div', { class: 'hud-side' }, [play, take, leg, how]); card.appendChild(h('div', { class: 'hud-body' }, [h('div', { class: 'hud-main' }, [stage, tryHost]), sideEl]));
       return { card, tools, stage, take, leg, how, side: sideEl, play, tryHost };
     }
     function fill(vc, v) {
@@ -1056,16 +1128,37 @@
     grid.appendChild(dir);
 
     // patterns
-    const pat = panel('Your patterns', null, 'span2 a-pat'); const pl = h('div', { class: 'hud-list' });
+    const pat = panel('Your patterns', null, ''); const pl = h('div', { class: 'hud-list' });
     pat.appendChild(h('div', { class: 'hud-cap' }, ['Things that have reliably gone with better or worse nights in your own history. Green edge = goes with better numbers, red = worse. The bar shows how consistent the difference is.']));
     if (!A.drivers.length) pl.appendChild(h('div', { class: 'hud-msg' }, ['No clear patterns yet.']));
     A.drivers.forEach((x) => { const strength = clamp(Math.abs(x.t) / 6, .1, 1);
       pl.appendChild(h('div', { class: 'hud-row ' + (x.good === true ? 'good' : x.good === false ? 'bad' : '') }, [h('div', { class: 'txt' }, [driverText(x)]), h('div', { class: 'meta' }, [h('span', { class: 'bar' }, [h('i', { style: 'width:' + Math.round(strength * 100) + '%' })]), x.na + ' vs ' + x.nb + ' nights'])])); });
     A.pending.forEach((pd) => pl.appendChild(h('div', { class: 'hud-row pending' }, [h('div', { class: 'txt' }, ['Collecting: effect of ' + pd.label]), h('div', { class: 'meta' }, [h('span', { class: 'bar' }, [h('i', { style: 'width:' + Math.round(pd.have / pd.need * 100) + '%' })]), pd.have + ' of ' + pd.need + ' days'])])));
     pat.appendChild(pl); pat.appendChild(h('div', { class: 'hud-foot' }, ['Only differences unlikely to be chance are shown, strongest first. They are associations, not proof of cause: drinking and travel, for example, often happen together.']));
-    grid.appendChild(pat);
 
     // training balance + shifts, stacked in one column
+    // ---- what moves what: every input against every overnight result
+    const LKs = computeLinks();
+    const lk = panel('What moves what', null, 'span2 a-links');
+    lk.appendChild(h('div', { class: 'hud-cap' }, ['How strongly each thing you do goes with each overnight result in your own data. Each night is compared with your previous four weeks, so slow drifts don’t count.']));
+    const strong = LKs.list.filter((e) => e.sig && e.o !== 'total_sleep_min').slice(0, 6), ll = h('div', { class: 'hud-list' });
+    if (!strong.length) ll.appendChild(h('div', { class: 'hud-msg' }, ['No clear links yet.']));
+    strong.forEach((e) => ll.appendChild(h('div', { class: 'hud-row ' + (e.good === true ? 'good' : e.good === false ? 'bad' : '') }, [h('div', { class: 'txt' }, [linkText(e) + '.']), h('div', { class: 'meta' }, [h('span', { class: 'bar' }, [h('i', { style: 'width:' + Math.round(Math.min(1, Math.abs(e.rho) / .5) * 100) + '%' })]), 'strength ' + Math.abs(e.rho).toFixed(2) + ' · ' + e.n + ' nights'])])));
+    lk.appendChild(h('div', { class: 'hud-sub first' }, ['Strongest links'])); lk.appendChild(ll);
+    // the full grid; tap a square to explore it on the response surface
+    const tbl = h('table', { class: 'hud-matrix' }), hr = h('tr', {}, [h('th', {}, [''])]); LKs.outs.forEach((o) => hr.appendChild(h('th', {}, [OUT_SHORT[o] || o]))); tbl.appendChild(hr);
+    LKs.drv.forEach((d) => { const tr = h('tr', {}, [h('th', { class: 'rl' }, [axisName(d)])]);
+      LKs.outs.forEach((o) => { const e = LKs.M[d] && LKs.M[d][o]; if (!e) { tr.appendChild(h('td', { class: 'na' }, [''])); return; }
+        const a_ = Math.min(1, Math.abs(e.rho) / .45), col = e.good === false ? COL.red : e.good === true ? COL.green : COL.cyan;
+        const td = h('td', { class: e.sig ? 'sig' : 'ns', title: linkText(e) + ' (strength ' + Math.abs(e.rho).toFixed(2) + ', ' + e.n + ' nights)' + (e.sig ? '' : ', not clear'), style: e.sig ? 'background:color-mix(in srgb, ' + col + ' ' + Math.round(15 + a_ * 70) + '%, transparent)' : '' }, [e.sig ? (e.rho > 0 ? '+' : '−') + Math.abs(e.rho).toFixed(2).replace(/^0/, '') : '·']);
+        td.addEventListener('click', () => { const other = LKs.topFor(o, 3, [d])[0]; SF.auto = false; SF.z = o; SF.x = d; SF.y = other ? other.d : (d === 'bedtime' ? 'steps' : 'bedtime'); const y = window.scrollY; render(); window.scrollTo(0, y); setTimeout(() => { const c = document.querySelector('.a-surf'); if (c) c.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 50); });
+        tr.appendChild(td); }); tbl.appendChild(tr); });
+    lk.appendChild(h('div', { class: 'hud-sub' }, ['Every combination'])); lk.appendChild(h('div', { class: 'hud-mwrap' }, [tbl]));
+    lk.appendChild(h('div', { class: 'hud-foot' }, ['Green squares go with a better result, red with a worse one; the stronger the colour, the stronger the link (0 none, 1 perfect; in sleep data 0.2 is already a real effect). A dot means no clear link. Tap a square to open that pair on the response surface. These are associations, not proof of cause.']));
+    grid.appendChild(lk);
+    // the 3D views open on the strongest links unless you have picked your own measures
+    if (CL.auto && LKs.bestOut) { const t3 = LKs.topFor(LKs.bestOut, 3, null, true); if (t3.length === 3) { CL.c = LKs.bestOut; CL.x = t3[0].d; CL.y = t3[1].d; CL.z = t3[2].d; } }
+    if (SF.auto && LKs.bestOut) { const t2 = LKs.topFor(LKs.bestOut, 2); if (t2.length === 2) { SF.z = LKs.bestOut; SF.x = t2[0].d; SF.y = t2[1].d; } }
     const sideCol = h('div', { class: 'hud-stack a-side' }); grid.appendChild(sideCol);
     const tb = panel('Training balance', null, ''); const gs = h('div', { class: 'hud-gauges' });
     const gauge = (title, val, sub, frac, color) => { const r = 30, c = 2 * Math.PI * r, f = clamp(frac == null ? 0 : frac, 0, 1);
@@ -1081,17 +1174,20 @@
     sh.appendChild(h('div', { class: 'hud-cap' }, ['Measures whose last 4 weeks clearly differ from the 4 weeks before.']));
     if (!A.shifts.length) sl.appendChild(h('div', { class: 'hud-msg' }, ['Nothing has moved clearly.']));
     A.shifts.forEach((s_) => sl.appendChild(h('div', { class: 'hud-row ' + (s_.good === true ? 'good' : s_.good === false ? 'bad' : '') }, [h('div', { class: 'txt' }, [H.MK[s_.k].l + ': ' + fmtV(s_.k, s_.ma) + ' over the last 4 weeks, ' + fmtDiff(s_.k, s_.diff) + ' on the 4 before.']), h('div', { class: 'meta' }, [h('span', { class: 'bar' }, [h('i', { style: 'width:' + Math.round(clamp(Math.abs(s_.t) / 6, .1, 1) * 100) + '%' })])])])));
-    sh.appendChild(sl); sideCol.appendChild(sh);
+    sh.appendChild(sl); sideCol.appendChild(sh); sideCol.appendChild(pat);
 
     // 3D views
     const cctl = h('div', { class: 'hud-ctl' });
-    [['x', 'Left-right'], ['y', 'Height'], ['z', 'Front-back'], ['c', 'Colour']].forEach(([a_, t]) => cctl.appendChild(metricSelect(CLOUD_KEYS, CL[a_], (val) => { CL[a_] = val; redraw('cloud'); }, t)));
+    [['x', 'Left-right'], ['y', 'Height'], ['z', 'Front-back'], ['c', 'Colour']].forEach(([a_, t]) => cctl.appendChild(metricSelect(Array.from(new Set(CLOUD_KEYS.concat(DRV, OUTL))), CL[a_], (val) => { CL[a_] = val; CL.auto = false; redraw('cloud'); }, t)));
     const rsel = h('select', { class: 'hud-sel', 'aria-label': 'Range' }); [[90, '3 months'], [365, '1 year'], [0, 'All']].forEach(([d, t]) => { const o = h('option', { value: d }, [t]); if (CL.range === d) o.selected = true; rsel.appendChild(o); });
     rsel.addEventListener('change', () => { CL.range = +rsel.value; redraw('cloud'); }); cctl.appendChild(h('label', { class: 'hud-pick' }, [h('span', {}, ['Range']), rsel]));
+    const autoBtn = (obj) => { const b_ = h('button', { class: 'hud-chip' + (obj.auto ? ' on' : ''), type: 'button' }, [obj.auto ? 'Showing strongest links' : 'Show strongest links']); b_.addEventListener('click', () => { obj.auto = true; const y = window.scrollY; render(); window.scrollTo(0, y); }); return b_; };
+    cctl.appendChild(autoBtn(CL));
     const cloudC = viewCard('Day cloud', 'What your good days have in common: every day placed by three measures and coloured by a fourth.', 'span4 a-cloud', cctl, 'wide'); grid.appendChild(cloudC.card);
 
     const sctl = h('div', { class: 'hud-ctl' });
-    sctl.appendChild(metricSelect(Object.keys(SURF_IN), SF.x, (val) => { SF.x = val; redraw('surf'); }, 'Input 1')); sctl.appendChild(metricSelect(Object.keys(SURF_IN), SF.y, (val) => { SF.y = val; redraw('surf'); }, 'Input 2')); sctl.appendChild(metricSelect(SURF_OUT, SF.z, (val) => { SF.z = val; redraw('surf'); }, 'Outcome'));
+    sctl.appendChild(metricSelect(DRV, SF.x, (val) => { SF.x = val; SF.auto = false; redraw('surf'); }, 'Input 1')); sctl.appendChild(metricSelect(DRV, SF.y, (val) => { SF.y = val; SF.auto = false; redraw('surf'); }, 'Input 2')); sctl.appendChild(metricSelect(SURF_OUT, SF.z, (val) => { SF.z = val; SF.auto = false; redraw('surf'); }, 'Outcome'));
+    sctl.appendChild(autoBtn(SF));
     const surfC = viewCard('Response surface', 'How two things you do together line up with one result that night.', 'span4 a-surf', sctl, 'wide'); grid.appendChild(surfC.card);
 
     const terC = viewCard('Year at a glance', 'Every measure, week by week for a year, against your usual.', 'span4 a-ter', null, 'wide tallish'); grid.appendChild(terC.card);
