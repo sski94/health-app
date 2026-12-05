@@ -669,7 +669,7 @@ svg.hm text.ev { fill: var(--ink-soft); paint-order: stroke; stroke: var(--surfa
       var bef = [], aft = []; S.dates.forEach(function (d) { var v = S.D[d].avg_hrv; if (v == null) return; if (d <= cut) bef.push(v); else aft.push(v); });
       bef = bef.slice(-28); aft = aft.slice(0, 28); if (bef.length < 10 || aft.length < 10) { S.ringCal.push({ date: cut, f: null, nb: bef.length, na: aft.length }); return; }
       var md = function (a) { var b = a.slice().sort(function (x, y) { return x - y; }), m = b.length >> 1; return b.length % 2 ? b[m] : (b[m - 1] + b[m]) / 2; }, f = md(aft) / md(bef);
-      if (!(f > 0) || Math.abs(f - 1) < .05) { S.ringCal.push({ date: cut, f: 1, nb: bef.length, na: aft.length }); return; }
+      if (!(f > 0) || Math.abs(f - 1) < .08) { S.ringCal.push({ date: cut, f: 1, nb: bef.length, na: aft.length }); return; }
       S.dates.forEach(function (d) { var o = S.D[d]; if (d <= cut && o.avg_hrv != null) { if (o.avg_hrv_raw == null) o.avg_hrv_raw = o.avg_hrv; o.avg_hrv = Math.round(o.avg_hrv * f); } });
       S.ringCal.push({ date: cut, f: f, nb: bef.length, na: aft.length });
     });
