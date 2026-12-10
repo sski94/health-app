@@ -445,6 +445,16 @@ svg.hm text.ev { fill: var(--ink-soft); paint-order: stroke; stroke: var(--surfa
 }
 @media (min-width: 2400px) and (min-aspect-ratio: 2/1) { .hud-gauges { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 @media (min-width: 3000px) and (min-aspect-ratio: 2/1) { #p-command .a-core .hud-body { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); } }
+
+/* liquid glass: the bar floats as a capsule on a phone and as a panel beside the page on a wide screen */
+#brand { position: relative; z-index: 1; }
+.page { overflow-x: clip; } /* the glass paints a little past its edges, which must not widen the page */
+@media (max-width: 899px) {
+  #tabs.lg-on { left: 10px; right: 10px; bottom: calc(10px + env(safe-area-inset-bottom, 0px) * .6); height: var(--nav-h); padding: 4px; max-width: 520px; margin: 0 auto; }
+}
+@media (min-width: 900px) {
+  #tabs.lg-on { top: 10px; bottom: 10px; left: 10px; width: calc(var(--side-w) - 20px); padding: 12px 8px; }
+}
 </style>
 </head>
 <body>
@@ -470,14 +480,14 @@ svg.hm text.ev { fill: var(--ink-soft); paint-order: stroke; stroke: var(--surfa
   <section class="page" id="p-log"></section>
   <nav id="tabs">
     <div id="brand">Health</div>
-    <button data-tab="command" class="on"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="8" stroke-dasharray="3 2.2"/><path d="M12 1v3M12 20v3M1 12h3M20 12h3"/></svg>Command</button>
-    <button data-tab="today"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg>Today</button>
-    <button data-tab="sleep"><svg viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg>Sleep</button>
-    <button data-tab="trends"><svg viewBox="0 0 24 24"><path d="M3 17l6-6 4 4 8-9"/><path d="M15 6h6v6"/></svg>Trends</button>
-    <button data-tab="compare"><svg viewBox="0 0 24 24"><circle cx="8" cy="8" r="2"/><circle cx="16" cy="9" r="2"/><circle cx="11" cy="16" r="2"/><circle cx="18" cy="17" r="1.5"/><path d="M3 21V3"/><path d="M3 21h18"/></svg>Compare</button>
-    <button data-tab="heat"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>Heatmap</button>
-    <button data-tab="activity"><svg viewBox="0 0 24 24"><path d="M13 4a1.5 1.5 0 1 0 0 .01M6 21l3-6 3 2 2-5-3-2-3 2-3-1M14 12l4 2"/></svg>Activity</button>
-    <button data-tab="log"><svg viewBox="0 0 24 24"><path d="M5 4h14v16H5z"/><path d="M8 9h8M8 13h8M8 17h5"/></svg>Log</button>
+    <button data-tab="command" class="on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="8" stroke-dasharray="3 2.2"/><path d="M12 1v3M12 20v3M1 12h3M20 12h3"/></svg>Command</button>
+    <button data-tab="today"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg>Today</button>
+    <button data-tab="sleep"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg>Sleep</button>
+    <button data-tab="trends"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l6-6 4 4 8-9"/><path d="M15 6h6v6"/></svg>Trends</button>
+    <button data-tab="compare"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="2"/><circle cx="16" cy="9" r="2"/><circle cx="11" cy="16" r="2"/><circle cx="18" cy="17" r="1.5"/><path d="M3 21V3"/><path d="M3 21h18"/></svg>Compare</button>
+    <button data-tab="heat"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>Heatmap</button>
+    <button data-tab="activity"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13 4a1.5 1.5 0 1 0 0 .01M6 21l3-6 3 2 2-5-3-2-3 2-3-1M14 12l4 2"/></svg>Activity</button>
+    <button data-tab="log"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h14v16H5z"/><path d="M8 9h8M8 13h8M8 17h5"/></svg>Log</button>
   </nav>
 </div>
 <div id="detail"><div class="inner"></div></div>
@@ -1543,5 +1553,7 @@ svg.hm text.ev { fill: var(--ink-soft); paint-order: stroke; stroke: var(--surfa
   supa.auth.getSession().then(function (res) { if (res.data && res.data.session) boot(); else show(false); });
 })();
 </script>
+<script src="/liquid-glass.js?v=1.0" data-tabbar="#tabs" data-ignore="#tabs, .stickybar" data-buttons=".iconbtn" data-bars=".stickybar"
+  data-switches=".hud-chips, .chips, .rate" data-sliders="input[type=range]" data-label-font="--font-num" data-label-size="8" data-label-weight="500" data-tracking="0.02"></script>
 </body>
 </html>
