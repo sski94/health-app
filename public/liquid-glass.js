@@ -1,4 +1,4 @@
-/* liquid-glass.js  v1.0
+/* liquid-glass.js  v1.2
  * WebGL2 glass for web apps, including iOS Safari (no SVG backdrop filters).
  * The page behind each control is repainted into a small canvas, then bent, blurred,
  * split into colours and lit by a fragment shader.
@@ -24,6 +24,8 @@
   const stages = new Set();
   let source = null, ops = [], dirty = true, raf = 0, held = 0, touched = 0, readAt = 0, later = 0;
   const colours = new Map();
+  const ownStyle = new Set();              // elements this file restyles every frame while they move
+  let quietUntil = 0, settle = 0;          // just after a tab change: don't chase the new page's entrance
 
   /* ---------- 1. Record what is near the glass ---------- */
   const visibleColour = c => c && c !== 'transparent' && !/rgba\([^)]*,\s*0\)$/.test(c);
@@ -327,7 +329,7 @@
       }
       const f = draw.frame(hw, hh);          // shapes in host coordinates
       const r = host.getBoundingClientRect();
-      const left = r.left + scrollX - P, top = r.top + scrollY - P;
+      const left = r.left + r.width / 2 - hw / 2 + scrollX - P, top = r.top + r.height / 2 - hh / 2 + scrollY - P;
       const backKey = left.toFixed(1) + ',' + top.toFixed(1);
       if (stage.stale || stage.moved || backKey !== lastBack) {
         baked = '';
@@ -424,10 +426,12 @@
     const dt = Math.min((now - last) / 1000 || .016, .032); last = now;
     const need = wanted();
     const outside = need && (!band || need.top + scrollY < band.top || need.bottom + scrollY > band.bottom);
-    const hit = held ? null : stirring(), live = !!hit;
+    let flying = false;                      // reading the page costs frames, which a moving lens cannot spare
+    for (const s of stages) if (s.busy && s.busy()) flying = true;
+    const hit = held || flying || now < quietUntil ? null : stirring(), live = !!hit;
     // every frame while something behind is moving (every other one if reading is slow), and once more when it stops
     const keepUp = live ? readCost < 7 || (beat ^= 1) : following && !held;
-    if (!held && (keepUp || outside || (dirty && (now - touched > 120 || now - readAt > 600)))) {
+    if (!held && !flying && (keepUp || outside || (dirty && (now - touched > 120 || now - readAt > 600)))) {
       const t0 = performance.now();
       const only = live && !outside && !dirty;
       if (!only) colours.clear();
@@ -443,7 +447,7 @@
       const r = s.host.getBoundingClientRect();
       if (r.bottom > -60 && r.top < innerHeight + 60) moving = s.render() || moving;
     }
-    if (moving || following || now - touched < 600) wake();
+    if (moving || following || flying || now - touched < 600) wake();
   }
   function wake() { if (!raf) raf = requestAnimationFrame(loop); }
   function refresh() { dirty = true; touched = performance.now(); wake(); }
@@ -548,6 +552,8 @@
     let selected = activeIndex();                  // -1 when no tab is current
     const pos = spring(Math.max(0, selected), 230, 21), lift = spring(0, 300, 21);
     const squash = spring(0, 420, 18);            // loosely damped, so the loupe wobbles on arrival
+    const swell = spring(0, 380, 23);             // the whole bar grows a little under a finger
+    let size = 1, pending = null;
     let dragging = false, moved = false, downX = 0, version = 0, resting = true;
     const icons = new Map();
     const mate = buddy ? document.querySelector(buddy) : null;
@@ -632,7 +638,7 @@
         if (mate && !vertical) {                     // two shapes while the back button is out or on its way
           if (shown()) {
             const m = mate.getBoundingClientRect(), n = nav.getBoundingClientRect();
-            mateX = m.left + m.width / 2 - n.left; mateR = mate.offsetWidth / 2; partW = w;
+            mateX = (m.left + m.width / 2 - n.left - n.width / 2) / size + w / 2; mateR = mate.offsetWidth / 2; partW = w;
           } else fullW = w;
           const t = split.v;
           if (partW && Math.abs(t) > .002) {
@@ -663,8 +669,10 @@
       tint(ctx, w, h) { drawItems(ctx, h, () => ink(loupeVar, '#306F75'), 9); }   // badge kept clear of the bending rim
     }, { pad: 40, padRight: buddy ? 96 : 40, frost: 9, off: () => off && off.matches });
     if (!stage.ok) { nav.classList.remove('lg-fallback'); return stage; }   // no WebGL2: the page's own bar stays
+    ownStyle.add(nav); mate && ownStyle.add(mate);
 
     const changed = () => { version++; stage.stale = true; wake(); };
+    const relabel = () => { version++; wake(); };   // only the labels or the choice: the glass body stays as it is
     const weigh = () => buttons.forEach(b => {     // item widths follow their text
       const name = b.querySelector('.tab-label');
       b.style.flex = vertical || (off && off.matches) ? '' : `${Math.max(name ? name.offsetWidth : 0, 22) + 30} 1 0px`;
@@ -691,19 +699,20 @@
       weigh();
       vertical = getComputedStyle(nav).flexDirection === 'column';
       const now = activeIndex();
-      if (!dragging && now !== selected) { selected = now; if (now >= 0) pos.to = now; }
-      changed();
+      if (!dragging && !pending && now !== selected) { selected = now; if (now >= 0) pos.to = now; }
+      relabel();
     }).observe(nav, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['class', 'style', 'aria-current'] });
     mode();
     if (mate) {
       split.v = split.to = shown() ? 1 : 0;
-      new MutationObserver(() => { split.to = shown() ? 1 : 0; if (calm.matches) split.v = split.to; changed(); })
+      new MutationObserver(() => { const next = shown() ? 1 : 0; if (next === split.to) return; split.to = next; if (calm.matches) split.v = split.to; changed(); })
         .observe(mate, { attributes: true, attributeFilter: ['style'] });
     }
 
     const along = e => vertical ? e.clientY : e.clientX;
     const indexAt = e => {
-      const c = cells(), k = vertical ? 'y' : 'x', r = nav.getBoundingClientRect(), x = along(e) - (vertical ? r.top : r.left);
+      const c = cells(), k = vertical ? 'y' : 'x', r = nav.getBoundingClientRect();
+      const x = along(e) - (vertical ? r.top + r.height / 2 - nav.offsetHeight / 2 : r.left + r.width / 2 - nav.offsetWidth / 2);
       if (x <= c[0][k]) return 0;
       for (let i = 1; i < c.length; i++) if (x <= c[i][k]) return i - 1 + (x - c[i - 1][k]) / (c[i][k] - c[i - 1][k]);
       return c.length - 1;
@@ -714,9 +723,11 @@
     nav.addEventListener('pointerdown', e => {
       if (!active() || e.button) return;
       held = 1; dragging = true; moved = false; downX = along(e); nav.setPointerCapture(e.pointerId);
+      clearTimeout(pending && pending.timer); pending = null;   // a new press replaces a tab not yet opened
+      swell.to = vertical || calm.matches ? 0 : 1;
       const i = Math.round(indexAt(e));
       if (selected < 0) { pos.v = pos.to = i; }
-      pos.to = i; selected = i; lift.to = 1; changed();
+      pos.to = i; selected = i; lift.to = 1; relabel();
     });
     nav.addEventListener('pointermove', e => {
       if (!dragging) return;
@@ -729,10 +740,21 @@
       const cancelled = e.type === 'pointercancel';
       const i = cancelled ? activeIndex() : Math.round(indexAt(e));
       selected = i; if (i >= 0) pos.to = i;
-      setTimeout(() => { if (!dragging) { lift.to = 0; wake(); } }, calm.matches ? 0 : 160);
-      if (!cancelled) setTimeout(() => buttons[i].click(), 0);   // runs the page's own handler
-      changed();
+      setTimeout(() => { if (!dragging) { lift.to = 0; swell.to = 0; wake(); } }, calm.matches ? 0 : 160);
+      if (!cancelled) {
+        // Opening a page stalls drawing, so it waits (a fifth of a second at most) for the loupe to get there.
+        pending = { i, timer: setTimeout(open, calm.matches ? 0 : 200) };
+      }
+      relabel();
     };
+    function open() {
+      if (!pending) return;
+      const { i, timer } = pending; clearTimeout(timer); pending = null;
+      quietUntil = performance.now() + 900;
+      clearTimeout(settle); settle = setTimeout(refresh, 920);
+      buttons[i].click();                          // runs the page's own handler
+    }
+    stage.busy = () => dragging || !!pending || lift.v > .05 || Math.abs(pos.to - pos.v) > .02;
     nav.addEventListener('pointerup', end);
     nav.addEventListener('pointercancel', end);
     stage.tick = dt => {
@@ -740,8 +762,19 @@
       // deform with speed, and a little whenever it sits between two items
       const between = Math.abs(Math.sin(Math.PI * pos.v));
       squash.to = calm.matches ? 0 : Math.min(1, Math.max(Math.abs(pos.vel) / 8, .4 * between)) * Math.max(0, Math.min(1, lift.v));
-      const c = squash.step(dt), d = split.step(dt);
-      return a || b || c || d;
+      const c = squash.step(dt), d = split.step(dt), f = swell.step(dt);
+      const next = 1 + .05 * swell.v;
+      if (next !== size) {
+        size = next;
+        const plain = size === 1;
+        nav.style.scale = plain ? '' : size.toFixed(4);
+        if (mate) {                               // the back button is part of the same piece of glass
+          mate.style.scale = plain ? '' : size.toFixed(4);
+          mate.style.translate = plain ? '' : ((mateX - nav.offsetWidth / 2) * (size - 1)).toFixed(2) + 'px 0';
+        }
+      }
+      if (pending && !calm.matches && Math.abs(pos.to - pos.v) < .08) setTimeout(open, 0);
+      return a || b || c || d || f;
     };
     wake();
     return stage;
@@ -1116,7 +1149,8 @@
     };
     const at = i => {                                   // geometry part way between two segments
       const c = job.cells, a = clamp(Math.floor(i), 0, c.length - 1), b = Math.min(c.length - 1, a + 1), t = i - a;
-      return { x: c[a].x + (c[b].x - c[a].x) * t, w: c[a].w + (c[b].w - c[a].w) * t };
+      const mix = k => c[a][k] + (c[b][k] - c[a][k]) * t;
+      return { x: mix('x'), y: mix('y'), w: mix('w'), h: mix('h') };
     };
     const stage = makeStage(host, {
       frame(w, h) {
@@ -1124,7 +1158,9 @@
         let lens = [0, 0, 1, 1, 0], mag = .1;
         if (job && job.kind === 'switch') {
           const here = at(pos.v);
-          lens = [here.x, h / 2, here.w / 2 + 7 * grow + 11 * q, h / 2 - 1 + 8 * grow - 6 * q, a];
+          lens = job.column                             // a stacked switch: the same lens, turned on its side
+            ? [w / 2, here.y, w / 2 - 1 + 8 * grow - 6 * q, here.h / 2 + 5 * grow + 8 * q, a]
+            : [here.x, h / 2, here.w / 2 + 7 * grow + 11 * q, h / 2 - 1 + 8 * grow - 6 * q, a];
         } else if (job) {
           lens = [19 + (w - 38) * pos.v, h / 2, 19 + 9 * grow + 10 * q, 12 + 8 * grow - 5 * q, a]; mag = .16;
         }
@@ -1135,6 +1171,7 @@
     }, { pad: 28, frost: 1, only: true });
     if (!stage.ok) { host.remove(); return false; }
     stage.onState = ok => { lost = !ok; if (!ok) drop(); };
+    stage.busy = () => !!job;
     const place = () => {
       const r = job.el.getBoundingClientRect();
       Object.assign(host.style, { display: '', left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px' });
@@ -1174,20 +1211,23 @@
     function measure(el) {
       const r = el.getBoundingClientRect(), list = parts(el), now = list.findIndex(chosen);
       if (list.length < 2 || list.filter(chosen).length > 1 || el.scrollWidth > el.clientWidth + 1) return null;
-      if (list.some(b => b.disabled || Math.abs(b.offsetTop - list[0].offsetTop) > 4)) return null;
+      const column = list.every((b, i) => !i || b.offsetTop >= list[i - 1].offsetTop + list[i - 1].offsetHeight - 1);
+      if (list.some(b => b.disabled || (!column && Math.abs(b.offsetTop - list[0].offsetTop) > 4))) return null;
       const cs = getComputedStyle(el);
       const cells = list.map(b => {
         const s = getComputedStyle(b), q = b.getBoundingClientRect(), text = b.textContent.trim();
-        return { x: q.left - r.left + q.width / 2, y: q.top - r.top + q.height / 2, w: q.width,
+        return { x: q.left - r.left + q.width / 2, y: q.top - r.top + q.height / 2, w: q.width, h: q.height,
           text: s.textTransform === 'uppercase' ? text.toUpperCase() : text, colour: s.color,
           font: `${s.fontWeight} ${s.fontSize} ${s.fontFamily}`, spacing: s.letterSpacing === 'normal' ? '0px' : s.letterSpacing };
       });
-      return { kind: 'switch', el, list, now, cells, track: cs.backgroundColor, round: parseFloat(cs.borderTopLeftRadius) || 0 };
+      // data-lg-flip: a two way switch where a tap anywhere means "the other one"
+      return { kind: 'switch', el, list, now, cells, column, flip: el.hasAttribute('data-lg-flip') && list.length === 2 && now >= 0, track: cs.backgroundColor, round: parseFloat(cs.borderTopLeftRadius) || 0 };
     }
-    const indexAt = (j, x) => {
-      const c = j.cells, v = x - j.el.getBoundingClientRect().left;
-      if (v <= c[0].x) return 0;
-      for (let i = 1; i < c.length; i++) if (v <= c[i].x) return i - 1 + (v - c[i - 1].x) / (c[i].x - c[i - 1].x);
+    const indexAt = (j, e) => {
+      const c = j.cells, r = j.el.getBoundingClientRect(), k = j.column ? 'y' : 'x';
+      const v = j.column ? e.clientY - r.top : e.clientX - r.left;
+      if (v <= c[0][k]) return 0;
+      for (let i = 1; i < c.length; i++) if (v <= c[i][k]) return i - 1 + (v - c[i - 1][k]) / (c[i][k] - c[i - 1][k]);
       return c.length - 1;
     };
     let finger = null, swallow = null, swallowUntil = 0;
@@ -1201,26 +1241,26 @@
         if (!el || !e.target.closest('button')) return;
         const next = measure(el);
         if (!next) return;
-        const i = Math.round(indexAt(next, e.clientX));
+        const i = next.flip ? 1 - next.now : Math.round(indexAt(next, e));
         pos.v = next.now < 0 ? i : next.now; pos.vel = 0; pos.to = i;
-        finger = { id: e.pointerId, x: e.clientX, job: next };
+        finger = { id: e.pointerId, x: e.clientX, y: e.clientY, job: next };
         swallow = el; swallowUntil = Infinity;
         try { el.setPointerCapture(e.pointerId); } catch (err) { /* not this kind of pointer */ }
         start(next);
       }, true);
       document.addEventListener('pointermove', e => {
         if (!finger || e.pointerId !== finger.id) return;
-        if (Math.abs(e.clientX - finger.x) > 4) finger.job.dragged = true;
-        if (finger.job.dragged) { pos.to = indexAt(finger.job, e.clientX); wake(); }
+        if (Math.abs(finger.job.column ? e.clientY - finger.y : e.clientX - finger.x) > 4) finger.job.dragged = true;
+        if (finger.job.dragged) { pos.to = indexAt(finger.job, e); wake(); }
       }, true);
       const end = e => {
         if (!finger || e.pointerId !== finger.id) return;
         const j = finger.job; finger = null; swallowUntil = performance.now() + 350;
         const cancelled = e.type === 'pointercancel';
-        const i = cancelled ? j.now : Math.round(indexAt(j, e.clientX));
+        const i = cancelled ? j.now : j.flip && !j.dragged ? 1 - j.now : Math.round(indexAt(j, e));
         if (i >= 0) pos.to = i;
         j.dragged = false;
-        if (!cancelled && j.list[i].isConnected) setTimeout(() => j.list[i].click(), 0);
+        if (!cancelled && !(j.flip && i === j.now) && j.list[i].isConnected) setTimeout(() => j.list[i].click(), 0);
         release();
       };
       document.addEventListener('pointerup', end, true);
@@ -1278,6 +1318,7 @@
     observer = new MutationObserver(list => {
       for (const m of list) {
         const t = m.target.nodeType === 1 ? m.target : m.target.parentElement;
+        if (m.attributeName === 'style' && ownStyle.has(t)) continue;
         if (t && !t.closest(ignore + ', .lg-canvas')) { refresh(); return; }
       }
     });
@@ -1287,20 +1328,19 @@
 
   window.LiquidGlass = { setSource, refresh, tabBar, surfaces, splitButton, slider, menu, touch };
 
-  const tag = document.currentScript;
-  if (tag && tag.dataset.tabbar) {
-    const nav = document.querySelector(tag.dataset.tabbar);
-    if (nav) {
+  const tag = document.currentScript, d = tag && tag.dataset;
+  if (d && (d.tabbar || d.buttons || d.bars || d.switches || d.sliders)) {
+    const nav = d.tabbar ? document.querySelector(d.tabbar) : null;
+    if (nav || !d.tabbar) {
       try {
-        setSource(document.body, tag.dataset.ignore);
-        tabBar(nav, { labelVar: tag.dataset.labelFont || '--font', labelSize: +tag.dataset.labelSize || 9.5,
-          labelWeight: +tag.dataset.labelWeight || 600, tracking: +tag.dataset.tracking || 0, labelCase: tag.dataset.labelCase, offQuery: tag.dataset.offQuery,
-          buddy: tag.dataset.buddy });
-        const d = tag.dataset;
+        setSource(document.body, d.ignore);
+        if (nav) tabBar(nav, { labelVar: d.labelFont || '--font', labelSize: +d.labelSize || 9.5,
+          labelWeight: +d.labelWeight || 600, tracking: +d.tracking || 0, labelCase: d.labelCase, offQuery: d.offQuery,
+          buddy: d.buddy });
         if (d.buttons || d.bars) surfaces({ buttons: d.buttons, bars: d.bars, wideButtons: d.wideButtons, wideBars: d.wideBars,
           wideQuery: d.wideQuery, off: d.offQuery });
         if (d.switches || d.sliders) touch({ switches: d.switches, sliders: d.sliders });
-      } catch (err) { console.error('liquid-glass', err); nav.classList.remove('lg-on'); }
+      } catch (err) { console.error('liquid-glass', err); nav && nav.classList.remove('lg-on'); }
     }
   }
 })();
