@@ -1,4 +1,4 @@
-/* liquid-glass.js  v1.2
+/* liquid-glass.js  v1.3
  * WebGL2 glass for web apps, including iOS Safari (no SVG backdrop filters).
  * The page behind each control is repainted into a small canvas, then bent, blurred,
  * split into colours and lit by a fragment shader.
@@ -195,7 +195,7 @@
     if (d < 1.){
       vec2 e = vec2(.75, 0);
       vec2 n = normalize(vec2(body(p+e.xy) - body(p-e.xy), body(p+e.yx) - body(p-e.yx)) + 1e-5);
-      vec2 off = bend(d, n, 18., 5.5);
+      vec2 off = bend(d, n, 10., 3.4);
       vec3 c;
       c = frost(p + off, uFrost);
       if (dot(off, off) > .6){                   // each colour bends by a different amount
@@ -206,7 +206,7 @@
       c = mix(vec3(l), c, 1.6);
       c = mix(c, uDark > .5 ? vec3(.14,.155,.16) : vec3(.98), uWash > 0. ? uWash : uDark > .5 ? .52 : .46);
       c += rim(d, n) * (uDark > .5 ? .35 : .8);
-      c += smoothstep(-14., 0., d) * .035;
+      c += smoothstep(-9., 0., d) * .03;
       float aa = .6/uDpr;
       col = vec4(c, 1) * (1. - smoothstep(-aa, aa, d));
     }
@@ -215,6 +215,11 @@
   // Everything under the moving lens: frosted body plus the labels.
   vec4 scene(vec2 p, float tint){
     vec4 col = texture(uBar, vec2(p.x/uSize.x, 1. - p.y/uSize.y));
+    if (uOnly < .5 && tint > 0.){                  // under the lens the glass is clear: the page itself, sharp
+      vec3 pg = textureLod(uBack, p/uSize, 0.).rgb;
+      pg = mix(pg, uDark > .5 ? vec3(.12) : vec3(.97), .16);
+      col = vec4(mix(col.rgb, pg, clamp(tint, 0., 1.) * .92), 1.);
+    }
     vec4 f = mix(texture(uFront, p/uSize), texture(uTint, p/uSize), tint);   // premultiplied
     return f + col*(1. - f.a);
   }
@@ -235,12 +240,12 @@
       if (d < 1.){
         vec2 e = vec2(.75, 0);
         vec2 n = normalize(vec2(capsule(p+e.xy,uLens) - capsule(p-e.xy,uLens), capsule(p+e.yx,uLens) - capsule(p-e.yx,uLens)) + 1e-5);
-        vec2 off = bend(d, n, min(uLens.z, uLens.w)*.42, 2.8) * uLensA;
+        vec2 off = bend(d, n, min(uLens.z, uLens.w)*.3, 2.5) * uLensA;
         vec2 q = uLens.xy + (p - uLens.xy) * (1. - uMag*uLensA);   // slight magnification
         float k = clamp(uLensA, 0., 1.);
         vec4 g = scene(q + off, k);
         // chromatic aberration: seven wavelengths, so the fringe blends instead of banding
-        float split = .24 * smoothstep(-13., -1., d);
+        float split = .15 * smoothstep(-9., -1., d);
         if (split > .004){
           vec3 sum = vec3(0), weight = vec3(0); float alpha = 0.;
           for (int i = 0; i < 7; i++){
@@ -667,7 +672,7 @@
         drawItems(ctx, h, i => i === selected && resting ? ink(activeVar, '#306F75') : ink('--ink-soft', '#6f6f6c'));
       },
       tint(ctx, w, h) { drawItems(ctx, h, () => ink(loupeVar, '#306F75'), 9); }   // badge kept clear of the bending rim
-    }, { pad: 40, padRight: buddy ? 96 : 40, frost: 9, off: () => off && off.matches });
+    }, { pad: 40, padRight: buddy ? 96 : 40, frost: 6, off: () => off && off.matches });
     if (!stage.ok) { nav.classList.remove('lg-fallback'); return stage; }   // no WebGL2: the page's own bar stays
     ownStyle.add(nav); mate && ownStyle.add(mate);
 
