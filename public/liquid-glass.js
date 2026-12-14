@@ -41,6 +41,7 @@
   }
   // Some webviews (a Home Screen app among them) show no sign of the rubber band to the page at all. So the band is
   // also modelled from the finger: pulling past the top or bottom stretches by WebKit's own curve, letting go springs back.
+  const realOut = t => t < -.5 || t > document.documentElement.scrollHeight - innerHeight + .5;   // the page itself reports the band
   const bounce = { pull: 0, pullEnd: 0, y: 0, over: 0, vel: 0, down: false };
   const stretch = d => d <= 0 ? 0 : (1 - 1 / (d * .55 / innerHeight + 1)) * innerHeight;
   const roomedInside = el => {                 // a touch inside something that scrolls on its own is not the page's band
@@ -64,6 +65,7 @@
       return;
     }
     dbg.tm++;
+    if (realOut(scrollTopReal())) { bounce.pull = bounce.pullEnd = bounce.over = bounce.vel = 0; stAt = -9; return; }   // the real band is showing: no model
     if (!bounce.down || !t) return;
     const dy = t.clientY - bounce.y; bounce.y = t.clientY;
     const top = scrollY <= 2, room = document.documentElement.scrollHeight - innerHeight, bottom = room > 0 && scrollY >= room - 1;
@@ -85,7 +87,7 @@
     const v = window.visualViewport;
     dbg.minY = Math.min(dbg.minY, scrollY); dbg.minPT = Math.min(dbg.minPT, v ? v.pageTop : 0);
     dbg.minDoc = Math.min(dbg.minDoc, -document.documentElement.getBoundingClientRect().top); dbg.maxOver = Math.max(dbg.maxOver, Math.abs(bounce.over));
-    dbg.el.textContent = 'lg 1.9.2  frames ' + dbg.frames + '\n' +
+    dbg.el.textContent = 'lg 1.9.3  frames ' + dbg.frames + '\n' +
       'scrollY ' + scrollY.toFixed(1) + '  min ' + dbg.minY.toFixed(1) + '\n' +
       'vv.pageTop ' + (v ? v.pageTop.toFixed(1) : 'none') + '  min ' + dbg.minPT.toFixed(1) + '\n' +
       'doc.top min ' + dbg.minDoc.toFixed(1) + '\n' +
@@ -104,7 +106,8 @@
     const n = performance.now();
     if (n - stAt < 2) return stVal;
     let t = scrollTopReal();
-    if (bounce.over > 0) t = Math.min(t, -bounce.over);
+    if (realOut(t)) { if (bounce.over || bounce.vel || bounce.down) { bounce.pull = bounce.pullEnd = bounce.over = bounce.vel = 0; bounce.down = false; } }
+    else if (bounce.over > 0) t = Math.min(t, -bounce.over);
     else if (bounce.over < 0) t = Math.max(t, document.documentElement.scrollHeight - innerHeight - bounce.over);
     stAt = n; return stVal = t;
   }
@@ -523,7 +526,9 @@
     const keepUp = live ? readCost < 7 || (beat ^= 1) : following && !held;
     // while the page is pulled past its end, the strip simply slides over what was already read: reading again then would
     // bake the pull into the recorded positions and cancel the slide
-    const rt = scrollTopReal(), stretched = rt < -.5 || bounce.over !== 0 || rt > document.documentElement.scrollHeight - innerHeight + .5;
+    const rt = scrollTopReal();
+    if (bounce.down && !realOut(rt) && now - fingerAt > 350) { bounce.down = false; bounce.pull = bounce.pullEnd = 0; }
+    const stretched = rt < -.5 || bounce.over !== 0 || rt > document.documentElement.scrollHeight - innerHeight + .5;
     if (!held && !flying && !stretched && (keepUp || outside || (dirty && (now - touched > 120 || now - readAt > 600)))) {
       const t0 = performance.now();
       const only = live && !outside && !dirty;
