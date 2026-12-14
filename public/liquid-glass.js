@@ -1,4 +1,4 @@
-/* liquid-glass.js  v1.6
+/* liquid-glass.js  v1.7
  * WebGL2 glass for web apps, including iOS Safari (no SVG backdrop filters).
  * The page behind each control is repainted into a small canvas, then bent, blurred,
  * split into colours and lit by a fragment shader.
@@ -29,6 +29,14 @@
 
   /* ---------- 1. Record what is near the glass ---------- */
   const visibleColour = c => c && c !== 'transparent' && !/rgba\([^)]*,\s*0\)$/.test(c);
+  // Scroll offset including the rubber band: Safari reports it as a negative scrollY, and the visual viewport
+  // is a second source for when a webview clamps scrollY at 0.
+  const vv = window.visualViewport;
+  function scrollTopNow() {
+    const y = scrollY;
+    if (y < 0 || !vv || vv.scale > 1.01) return y;
+    return Math.min(y, vv.pageTop);
+  }
   const MARGIN = 500;                      // how far beyond the glass is recorded, so scrolling needs no re-read
   let ignore = '[data-lg-ignore]', band = null;
   const svgCache = new WeakMap();
@@ -46,7 +54,7 @@
     ops = []; dirty = false;
     const need = wanted();
     if (!source || !need) { band = null; return; }
-    const lo = need.top - MARGIN, hi = need.bottom + MARGIN, sx = scrollX, sy = scrollY;
+    const lo = need.top - MARGIN, hi = need.bottom + MARGIN, sx = scrollX, sy = scrollTopNow();
     band = { top: lo + sy, bottom: hi + sy };
     const walk = (el, alpha, fixed) => {
       if (el.matches(ignore)) return;
@@ -82,7 +90,7 @@
   }
   function textOps(node, cs, alpha, fixed, lo, hi) {
     const font = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
-    const range = document.createRange(), re = /\S+/g, sx = fixed ? 0 : scrollX, sy = fixed ? 0 : scrollY;
+    const range = document.createRange(), re = /\S+/g, sx = fixed ? 0 : scrollX, sy = fixed ? 0 : scrollTopNow();
     let m;
     while ((m = re.exec(node.textContent))) {
       range.setStart(node, m.index); range.setEnd(node, m.index + m[0].length);
@@ -120,7 +128,7 @@
     ctx.fillRect(0, 0, w, h);
     ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
     for (const o of ops) {
-      const x = o.x - (o.fixed ? left - scrollX : left), y = o.y - (o.fixed ? top - scrollY : top);
+      const x = o.x - (o.fixed ? left - scrollX : left), y = o.y - (o.fixed ? top - scrollTopNow() : top);
       if (x > w || y > h || x + o.w < 0 || y + o.h < 0) continue;
       ctx.globalAlpha = o.a;
       if (o.t === 'rect') { ctx.fillStyle = o.c; roundRect(ctx, x, y, o.w, o.h, o.r); ctx.fill(); }
@@ -336,7 +344,7 @@
       }
       const f = draw.frame(hw, hh);          // shapes in host coordinates
       const r = host.getBoundingClientRect();
-      const left = r.left + r.width / 2 - hw / 2 + scrollX - P, top = r.top + r.height / 2 - hh / 2 + scrollY - P;
+      const left = r.left + r.width / 2 - hw / 2 + scrollX - P, top = r.top + r.height / 2 - hh / 2 + scrollTopNow() - P;
       const backKey = left.toFixed(1) + ',' + top.toFixed(1);
       if (stage.stale || stage.moved || backKey !== lastBack) {
         baked = '';
@@ -427,12 +435,12 @@
     }
     return hit.size ? hit : null;
   }
-  let last = 0, following = false, readCost = 0, beat = 0;
+  let last = 0, following = false, readCost = 0, beat = 0, lastTop = 0, scrolledAt = 0;
   function loop(now) {
     raf = 0;
     const dt = Math.min((now - last) / 1000 || .016, .032); last = now;
     const need = wanted();
-    const outside = need && (!band || need.top + scrollY < band.top || need.bottom + scrollY > band.bottom);
+    const outside = need && (!band || need.top + scrollTopNow() < band.top || need.bottom + scrollTopNow() > band.bottom);
     let flying = false;                      // reading the page costs frames, which a moving lens cannot spare
     for (const s of stages) if (s.busy && s.busy()) flying = true;
     const hit = held || flying || now < quietUntil ? null : stirring(), live = !!hit;
@@ -454,7 +462,9 @@
       const r = s.host.getBoundingClientRect();
       if (r.bottom > -60 && r.top < innerHeight + 60) moving = s.render() || moving;
     }
-    if (moving || following || flying || now - touched < 600) wake();
+    const top = scrollTopNow();
+    if (top !== lastTop) { lastTop = top; scrolledAt = now; }
+    if (moving || following || flying || now - touched < 600 || now - scrolledAt < 250 || top < 0) wake();
   }
   function wake() { if (!raf) raf = requestAnimationFrame(loop); }
   function refresh() { dirty = true; touched = performance.now(); wake(); }
@@ -463,6 +473,7 @@
   addEventListener('pointercancel', release, true);
   addEventListener('scroll', e => { if (e.target === document) wake(); else refresh(); }, { passive: true, capture: true });
   addEventListener('resize', refresh);
+  if (vv) { vv.addEventListener('scroll', wake, { passive: true }); vv.addEventListener('resize', refresh); }
   addEventListener('animationstart', wake, true);
   addEventListener('transitionrun', wake, true);
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { colours.clear(); refresh(); });
@@ -674,7 +685,7 @@
         drawItems(ctx, h, i => i === selected && resting ? ink(activeVar, '#306F75') : ink('--ink-soft', '#6f6f6c'));
       },
       tint(ctx, w, h) { drawItems(ctx, h, () => ink(loupeVar, '#306F75'), 9); }   // badge kept clear of the bending rim
-    }, { pad: 40, padRight: buddy ? 96 : 40, frost: 4, off: () => off && off.matches });
+    }, { pad: 40, padRight: buddy ? 96 : 40, frost: .1, off: () => off && off.matches });
     if (!stage.ok) { nav.classList.remove('lg-fallback'); return stage; }   // no WebGL2: the page's own bar stays
     ownStyle.add(nav); mate && ownStyle.add(mate);
 
@@ -847,7 +858,7 @@
           if (!lit(st) || !el.offsetWidth || !st.when()) return false;
           const hw = el.offsetWidth, hh = el.offsetHeight, W = hw + PAD * 2, H = hh + PAD * 2;
           const r = el.getBoundingClientRect();                       // centred, so a pressed (scaled) button lines up
-          const left = r.left + r.width / 2 - hw / 2 + scrollX - PAD, top = r.top + r.height / 2 - hh / 2 + scrollY - PAD;
+          const left = r.left + r.width / 2 - hw / 2 + scrollX - PAD, top = r.top + r.height / 2 - hh / 2 + scrollTopNow() - PAD;
           const key = [left.toFixed(1), top.toFixed(1), hw, hh, dark.matches].join();
           const moved = key !== last;
           if (!moved && !st.stale) return false;
