@@ -1,4 +1,4 @@
-/* liquid-glass.js  v1.5
+/* liquid-glass.js  v1.6
  * WebGL2 glass for web apps, including iOS Safari (no SVG backdrop filters).
  * The page behind each control is repainted into a small canvas, then bent, blurred,
  * split into colours and lit by a fragment shader.
@@ -174,10 +174,12 @@
     return -n * min(slope, 4.) * strength;
   }
   vec3 frost(vec2 p, float radius){
-    float lod = log2(max(radius*uDpr*.22, 1.));
+    float lod = log2(max(radius*uDpr*(radius > 6. ? .22 : .5), 1.));
     vec3 c = vec3(0); float w = 0.;
+    int n = radius > 6. ? 64 : int(radius*.9 + 3.);   // a small blur needs few taps; only the big ones need 64
     for (int i = 0; i < 64; i++){
-      float f = sqrt((float(i) + .5)/64.), a = float(i)*2.39996;
+      if (i >= n) break;
+      float f = sqrt((float(i) + .5)/float(n)), a = float(i)*2.39996;
       float g = 1. - f*.6;
       c += textureLod(uBack, (p + vec2(cos(a), sin(a))*f*radius)/uSize, lod).rgb * g; w += g;
     }
@@ -632,7 +634,7 @@
           resting = a < .5;
           const halfH = here.h / 2 + (here.h * .12) * grow + 12 * q, halfW = w / 2 - 6 + 12 * grow - 7 * q;
           const y = Math.max(halfH - 6, Math.min(h - halfH + 6, here.y));
-          return { shapes: [[w / 2, h / 2, w / 2, h / 2]], radius: 24, wash: .4, lens: [w / 2, y, halfW, halfH, a], mag: .1, frontKey: key() };
+          return { shapes: [[w / 2, h / 2, w / 2, h / 2]], radius: 24, wash: .7, lens: [w / 2, y, halfW, halfH, a], mag: .1, frontKey: key() };
         }
         const rest = here.w / 2;
         const full = Math.max(here.w * .76, here.text / 2 + 28);
@@ -655,7 +657,7 @@
           }
         }
         return {
-          shapes, melt, wash: .4,
+          shapes, melt, wash: .7,
           lens: [grow > .02 ? x : here.x, h / 2, half, h / 2 - 4 + 10 * grow - 11 * q, a],
           mag: .1,
           frontKey: key()
@@ -672,7 +674,7 @@
         drawItems(ctx, h, i => i === selected && resting ? ink(activeVar, '#306F75') : ink('--ink-soft', '#6f6f6c'));
       },
       tint(ctx, w, h) { drawItems(ctx, h, () => ink(loupeVar, '#306F75'), 9); }   // badge kept clear of the bending rim
-    }, { pad: 40, padRight: buddy ? 96 : 40, frost: .1, off: () => off && off.matches });
+    }, { pad: 40, padRight: buddy ? 96 : 40, frost: 4, off: () => off && off.matches });
     if (!stage.ok) { nav.classList.remove('lg-fallback'); return stage; }   // no WebGL2: the page's own bar stays
     ownStyle.add(nav); mate && ownStyle.add(mate);
 
