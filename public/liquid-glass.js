@@ -1,4 +1,4 @@
-/* liquid-glass.js  v1.8
+/* liquid-glass.js  v1.9
  * WebGL2 glass for web apps, including iOS Safari (no SVG backdrop filters).
  * The page behind each control is repainted into a small canvas, then bent, blurred,
  * split into colours and lit by a fragment shader.
@@ -32,14 +32,48 @@
   // Scroll offset including the rubber band: Safari reports it as a negative scrollY, and the visual viewport
   // is a second source for when a webview clamps scrollY at 0.
   const vv = window.visualViewport;
+  // What the page reports: scrollY, the visual viewport and the page's own position (negative while pulled past the top).
+  function scrollTopReal() {
+    let t = scrollY;
+    if (vv && vv.scale <= 1.01 && vv.pageTop < t - .5) t = vv.pageTop;
+    const fromPage = -document.documentElement.getBoundingClientRect().top;
+    return fromPage < t - .5 ? fromPage : t;
+  }
+  // Some webviews (a Home Screen app among them) show no sign of the rubber band to the page at all. So the band is
+  // also modelled from the finger: pulling past the top or bottom stretches by WebKit's own curve, letting go springs back.
+  const bounce = { pull: 0, pullEnd: 0, y: 0, over: 0, vel: 0, down: false };
+  const stretch = d => d <= 0 ? 0 : (1 - 1 / (d * .55 / innerHeight + 1)) * innerHeight;
+  const roomedInside = el => {                 // a touch inside something that scrolls on its own is not the page's band
+    for (; el && el !== document.body && el.nodeType === 1; el = el.parentElement) {
+      const o = getComputedStyle(el).overflowY;
+      if ((o === 'auto' || o === 'scroll') && el.scrollHeight > el.clientHeight + 1) return true;
+    }
+    return false;
+  };
+  function bandTouch(e) {
+    const t = e.touches && e.touches[0] || e.changedTouches && e.changedTouches[0];
+    if (e.type === 'touchstart') { bounce.pull = bounce.pullEnd = 0; bounce.down = !!t && e.touches.length === 1 && !roomedInside(e.target); bounce.y = t ? t.clientY : 0; return; }
+    if (e.type === 'touchend' || e.type === 'touchcancel') { bounce.down = false; bounce.pull = bounce.pullEnd = 0; return; }
+    if (!bounce.down || !t) return;
+    const dy = t.clientY - bounce.y; bounce.y = t.clientY;
+    const top = scrollY <= 0, room = document.documentElement.scrollHeight - innerHeight, bottom = room > 0 && scrollY >= room - 1;
+    if (bounce.pull > 0 || (top && dy > 0)) bounce.pull = Math.max(0, bounce.pull + dy);
+    if (bounce.pullEnd > 0 || (bottom && dy < 0)) bounce.pullEnd = Math.max(0, bounce.pullEnd - dy);
+    bounce.over = stretch(bounce.pull) - stretch(bounce.pullEnd); bounce.vel = 0; stAt = -9;
+  }
+  function bandStep(dt) {                      // after letting go: a critically damped spring back to rest
+    if (bounce.down || (!bounce.over && !bounce.vel)) return false;
+    for (let i = 0; i < 4; i++) { bounce.vel += (-150 * bounce.over - 24.5 * bounce.vel) * dt / 4; bounce.over += bounce.vel * dt / 4; }
+    if (Math.abs(bounce.over) < .15 && Math.abs(bounce.vel) < 1) { bounce.over = bounce.vel = 0; for (const st of stages) st.stale = true; }   // one last exact repaint at rest
+    stAt = -9; return true;
+  }
   let stAt = -9, stVal = 0;
   function scrollTopNow() {
     const n = performance.now();
     if (n - stAt < 2) return stVal;
-    let t = scrollY;
-    if (vv && vv.scale <= 1.01 && vv.pageTop < t - .5) t = vv.pageTop;
-    const fromPage = -document.documentElement.getBoundingClientRect().top;   // the page itself, wherever it has been pulled to
-    if (fromPage < t - .5) t = fromPage;
+    let t = scrollTopReal();
+    if (bounce.over > 0) t = Math.min(t, -bounce.over);
+    else if (bounce.over < 0) t = Math.max(t, document.documentElement.scrollHeight - innerHeight - bounce.over);
     stAt = n; return stVal = t;
   }
   const MARGIN = 500;                      // how far beyond the glass is recorded, so scrolling needs no re-read
@@ -59,7 +93,7 @@
     ops = []; dirty = false;
     const need = wanted();
     if (!source || !need) { band = null; return; }
-    const lo = need.top - MARGIN, hi = need.bottom + MARGIN, sx = scrollX, sy = scrollTopNow();
+    const lo = need.top - MARGIN, hi = need.bottom + MARGIN, sx = scrollX, sy = scrollTopReal();
     band = { top: lo + sy, bottom: hi + sy };
     const walk = (el, alpha, fixed) => {
       if (el.matches(ignore)) return;
@@ -95,7 +129,7 @@
   }
   function textOps(node, cs, alpha, fixed, lo, hi) {
     const font = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
-    const range = document.createRange(), re = /\S+/g, sx = fixed ? 0 : scrollX, sy = fixed ? 0 : scrollTopNow();
+    const range = document.createRange(), re = /\S+/g, sx = fixed ? 0 : scrollX, sy = fixed ? 0 : scrollTopReal();
     let m;
     while ((m = re.exec(node.textContent))) {
       range.setStart(node, m.index); range.setEnd(node, m.index + m[0].length);
@@ -471,15 +505,15 @@
       const r = s.host.getBoundingClientRect();
       if (r.bottom > -60 && r.top < innerHeight + 60) moving = s.render() || moving;
     }
-    const top = scrollTopNow();
+    const springing = bandStep(dt), top = scrollTopNow();
     if (top !== lastTop) { lastTop = top; scrolledAt = now; }
-    if (moving || following || flying || now - touched < 600 || now - scrolledAt < 250 || now - fingerAt < 1600 || top < 0) wake();
+    if (moving || following || flying || now - touched < 600 || now - scrolledAt < 250 || now - fingerAt < 1600 || springing || bounce.over || top < 0) wake();
   }
   function wake() { if (!raf) raf = requestAnimationFrame(loop); }
   function refresh() { dirty = true; touched = performance.now(); wake(); }
   const release = () => { if (held) { held = 0; wake(); } };
   let fingerAt = -9e9;
-  for (const ev of ['touchstart', 'touchmove', 'touchend', 'touchcancel']) addEventListener(ev, () => { fingerAt = performance.now(); wake(); }, { passive: true, capture: true });
+  for (const ev of ['touchstart', 'touchmove', 'touchend', 'touchcancel']) addEventListener(ev, e => { fingerAt = performance.now(); bandTouch(e); wake(); }, { passive: true, capture: true });
   addEventListener('pointerup', release, true);
   addEventListener('pointercancel', release, true);
   addEventListener('scroll', e => { if (e.target === document) wake(); else refresh(); }, { passive: true, capture: true });
