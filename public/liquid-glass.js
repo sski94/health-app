@@ -87,12 +87,13 @@
     const v = window.visualViewport;
     dbg.minY = Math.min(dbg.minY, scrollY); dbg.minPT = Math.min(dbg.minPT, v ? v.pageTop : 0);
     dbg.minDoc = Math.min(dbg.minDoc, -document.documentElement.getBoundingClientRect().top); dbg.maxOver = Math.max(dbg.maxOver, Math.abs(bounce.over));
-    dbg.el.textContent = 'lg 1.9.3  frames ' + dbg.frames + '\n' +
+    dbg.el.textContent = 'lg 1.9.4  frames ' + dbg.frames + '\n' +
       'scrollY ' + scrollY.toFixed(1) + '  min ' + dbg.minY.toFixed(1) + '\n' +
       'vv.pageTop ' + (v ? v.pageTop.toFixed(1) : 'none') + '  min ' + dbg.minPT.toFixed(1) + '\n' +
       'doc.top min ' + dbg.minDoc.toFixed(1) + '\n' +
       'touch s/m/e ' + dbg.ts + '/' + dbg.tm + '/' + dbg.te + '\n' +
       'inner scroller ' + dbg.roomed + '  down ' + bounce.down + '\n' +
+      'pin ' + (dbg.pin || 0).toFixed(1) + '  bar.top ' + (dbg.barTop || 0).toFixed(1) + '\n' +
       'reads ' + (dbg.reads || 0) + '  pull ' + bounce.pull.toFixed(0) + '  over ' + bounce.over.toFixed(1) + '  max ' + dbg.maxOver.toFixed(1);
   }
   function bandStep(dt) {                      // after letting go: a critically damped spring back to rest
@@ -111,6 +112,25 @@
     else if (bounce.over < 0) t = Math.max(t, document.documentElement.scrollHeight - innerHeight - bounce.over);
     stAt = n; return stVal = t;
   }
+  // A pinned (position:fixed) control stays put on screen while the page is pulled past its end, but WebKit can report its
+  // rect as displaced with the page. Treating that as real motion cancels the slide behind it, so measure the displacement
+  // against where it sat when the page was last at rest and take it back out.
+  const pinned = new WeakMap(), fixedOf = new WeakMap();
+  function pinShift(el) {
+    let c = fixedOf.get(el);
+    const n = performance.now();
+    if (!c || n - c.at > 600 || (c.a && !c.a.isConnected)) {          // which ancestor is pinned changes rarely
+      let a = el;
+      while (a && a.nodeType === 1 && getComputedStyle(a).position !== 'fixed') a = a.parentElement;
+      fixedOf.set(el, c = { a: a && a.nodeType === 1 ? a : null, at: n });
+    }
+    const a = c.a;
+    if (!a) return 0;
+    const top = a.getBoundingClientRect().top;
+    if (!realOut(scrollTopReal())) { pinned.set(a, top); return dbg.pin = 0; }
+    const p = pinned.get(a);
+    return dbg.pin = p === undefined ? 0 : top - p;
+  }
   const MARGIN = 500;                      // how far beyond the glass is recorded, so scrolling needs no re-read
   let ignore = '[data-lg-ignore]', band = null;
   const svgCache = new WeakMap();
@@ -120,7 +140,7 @@
       if ((s.off && s.off()) || (s.when && !s.when())) continue;
       const r = s.host.getBoundingClientRect();
       if (!r.width || r.bottom < -60 || r.top > innerHeight + 60) continue;
-      top = Math.min(top, r.top - 60); bottom = Math.max(bottom, r.bottom + 60);
+      const ps = pinShift(s.host); top = Math.min(top, r.top - ps - 60); bottom = Math.max(bottom, r.bottom - ps + 60);
     }
     return top < bottom ? { top, bottom } : null;
   }
@@ -422,7 +442,8 @@
       }
       const f = draw.frame(hw, hh);          // shapes in host coordinates
       const r = host.getBoundingClientRect();
-      const left = r.left + r.width / 2 - hw / 2 + scrollX - P, top = r.top + r.height / 2 - hh / 2 + scrollTopNow() - P;
+      dbg.barTop = r.top;
+      const left = r.left + r.width / 2 - hw / 2 + scrollX - P, top = r.top - pinShift(host) + r.height / 2 - hh / 2 + scrollTopNow() - P;
       const backKey = left.toFixed(1) + ',' + top.toFixed(1);
       if (stage.stale || stage.moved || backKey !== lastBack) {
         baked = '';
@@ -944,7 +965,7 @@
           if (!lit(st) || !el.offsetWidth || !st.when()) return false;
           const hw = el.offsetWidth, hh = el.offsetHeight, W = hw + PAD * 2, H = hh + PAD * 2;
           const r = el.getBoundingClientRect();                       // centred, so a pressed (scaled) button lines up
-          const left = r.left + r.width / 2 - hw / 2 + scrollX - PAD, top = r.top + r.height / 2 - hh / 2 + scrollTopNow() - PAD;
+          const left = r.left + r.width / 2 - hw / 2 + scrollX - PAD, top = r.top - pinShift(el) + r.height / 2 - hh / 2 + scrollTopNow() - PAD;
           const key = [left.toFixed(1), top.toFixed(1), hw, hh, dark.matches].join();
           const moved = key !== last;
           if (!moved && !st.stale) return false;
