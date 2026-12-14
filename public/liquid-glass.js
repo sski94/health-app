@@ -87,13 +87,13 @@
     const v = window.visualViewport;
     dbg.minY = Math.min(dbg.minY, scrollY); dbg.minPT = Math.min(dbg.minPT, v ? v.pageTop : 0);
     dbg.minDoc = Math.min(dbg.minDoc, -document.documentElement.getBoundingClientRect().top); dbg.maxOver = Math.max(dbg.maxOver, Math.abs(bounce.over));
-    dbg.el.textContent = 'lg 1.9.4  frames ' + dbg.frames + '\n' +
+    dbg.el.textContent = 'lg 1.9.5  frames ' + dbg.frames + '\n' +
       'scrollY ' + scrollY.toFixed(1) + '  min ' + dbg.minY.toFixed(1) + '\n' +
       'vv.pageTop ' + (v ? v.pageTop.toFixed(1) : 'none') + '  min ' + dbg.minPT.toFixed(1) + '\n' +
       'doc.top min ' + dbg.minDoc.toFixed(1) + '\n' +
       'touch s/m/e ' + dbg.ts + '/' + dbg.tm + '/' + dbg.te + '\n' +
       'inner scroller ' + dbg.roomed + '  down ' + bounce.down + '\n' +
-      'pin ' + (dbg.pin || 0).toFixed(1) + '  bar.top ' + (dbg.barTop || 0).toFixed(1) + '\n' +
+      'pin ' + (dbg.pin || 0).toFixed(1) + '  bar.top ' + (dbg.barTop || 0).toFixed(1) + '  use ' + (dbg.useTop || 0).toFixed(1) + '\n' +
       'reads ' + (dbg.reads || 0) + '  pull ' + bounce.pull.toFixed(0) + '  over ' + bounce.over.toFixed(1) + '  max ' + dbg.maxOver.toFixed(1);
   }
   function bandStep(dt) {                      // after letting go: a critically damped spring back to rest
@@ -139,8 +139,9 @@
     for (const s of stages) {
       if ((s.off && s.off()) || (s.when && !s.when())) continue;
       const r = s.host.getBoundingClientRect();
-      if (!r.width || r.bottom < -60 || r.top > innerHeight + 60) continue;
-      const ps = pinShift(s.host); top = Math.min(top, r.top - ps - 60); bottom = Math.max(bottom, r.bottom - ps + 60);
+      const ps = pinShift(s.host);                  // a pinned control that WebKit reports as pushed off-screen is still on screen
+      if (!r.width || r.bottom - ps < -60 || r.top - ps > innerHeight + 60) continue;
+      top = Math.min(top, r.top - ps - 60); bottom = Math.max(bottom, r.bottom - ps + 60);
     }
     return top < bottom ? { top, bottom } : null;
   }
@@ -444,6 +445,7 @@
       const r = host.getBoundingClientRect();
       dbg.barTop = r.top;
       const left = r.left + r.width / 2 - hw / 2 + scrollX - P, top = r.top - pinShift(host) + r.height / 2 - hh / 2 + scrollTopNow() - P;
+      dbg.useTop = top;
       const backKey = left.toFixed(1) + ',' + top.toFixed(1);
       if (stage.stale || stage.moved || backKey !== lastBack) {
         baked = '';
@@ -564,7 +566,8 @@
       if (s.surface && !s.host.isConnected) { stages.delete(s); continue; }
       if (s.tick) moving = s.tick(dt) || moving;
       const r = s.host.getBoundingClientRect();
-      if (r.bottom > -60 && r.top < innerHeight + 60) moving = s.render() || moving;
+      const ps = pinShift(s.host);
+      if (r.bottom - ps > -60 && r.top - ps < innerHeight + 60) moving = s.render() || moving;
     }
     dbg.frames++; dbgShow();
     const springing = bandStep(dt), top = scrollTopNow();
