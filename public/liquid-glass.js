@@ -1,4 +1,4 @@
-/* liquid-glass.js  v1.7
+/* liquid-glass.js  v1.8
  * WebGL2 glass for web apps, including iOS Safari (no SVG backdrop filters).
  * The page behind each control is repainted into a small canvas, then bent, blurred,
  * split into colours and lit by a fragment shader.
@@ -32,10 +32,15 @@
   // Scroll offset including the rubber band: Safari reports it as a negative scrollY, and the visual viewport
   // is a second source for when a webview clamps scrollY at 0.
   const vv = window.visualViewport;
+  let stAt = -9, stVal = 0;
   function scrollTopNow() {
-    const y = scrollY;
-    if (y < 0 || !vv || vv.scale > 1.01) return y;
-    return Math.min(y, vv.pageTop);
+    const n = performance.now();
+    if (n - stAt < 2) return stVal;
+    let t = scrollY;
+    if (vv && vv.scale <= 1.01 && vv.pageTop < t - .5) t = vv.pageTop;
+    const fromPage = -document.documentElement.getBoundingClientRect().top;   // the page itself, wherever it has been pulled to
+    if (fromPage < t - .5) t = fromPage;
+    stAt = n; return stVal = t;
   }
   const MARGIN = 500;                      // how far beyond the glass is recorded, so scrolling needs no re-read
   let ignore = '[data-lg-ignore]', band = null;
@@ -199,6 +204,12 @@
     vec2 L = normalize(vec2(-.55, -.83));
     return edge * (pow(max(dot(n, L), 0.), 2.) * .85 + pow(max(dot(n, -L), 0.), 3.) * .45 + .12);
   }
+  // The body of the glass: boosted colour under a milky wash. The lens uses the same, so in and out of it match.
+  vec3 milk(vec3 c){
+    float l = dot(c, vec3(.2126, .7152, .0722));
+    c = mix(vec3(l), c, 1.6);
+    return mix(c, uDark > .5 ? vec3(.14,.155,.16) : vec3(.98), uWash > 0. ? uWash : uDark > .5 ? .52 : .46);
+  }
   vec4 glass(vec2 p){
     float d = body(p);
     vec4 col = vec4(0);
@@ -212,9 +223,7 @@
         c.r = frost(p + off*1.05, uFrost).r;
         c.b = frost(p + off*.95,  uFrost).b;
       }
-      float l = dot(c, vec3(.2126, .7152, .0722));
-      c = mix(vec3(l), c, 1.6);
-      c = mix(c, uDark > .5 ? vec3(.14,.155,.16) : vec3(.98), uWash > 0. ? uWash : uDark > .5 ? .52 : .46);
+      c = milk(c);
       c += rim(d, n) * (uDark > .5 ? .35 : .8);
       c += smoothstep(-9., 0., d) * .03;
       float aa = .6/uDpr;
@@ -227,7 +236,7 @@
     vec4 col = texture(uBar, vec2(p.x/uSize.x, 1. - p.y/uSize.y));
     if (uOnly < .5 && tint > 0.){                  // under the lens the glass is clear: the page itself, sharp
       vec3 pg = textureLod(uBack, p/uSize, 0.).rgb;
-      pg = mix(pg, uDark > .5 ? vec3(.12) : vec3(.97), .16);
+      pg = milk(pg);
       col = vec4(mix(col.rgb, pg, clamp(tint, 0., 1.) * .92), 1.);
     }
     vec4 f = mix(texture(uFront, p/uSize), texture(uTint, p/uSize), tint);   // premultiplied
@@ -464,11 +473,13 @@
     }
     const top = scrollTopNow();
     if (top !== lastTop) { lastTop = top; scrolledAt = now; }
-    if (moving || following || flying || now - touched < 600 || now - scrolledAt < 250 || top < 0) wake();
+    if (moving || following || flying || now - touched < 600 || now - scrolledAt < 250 || now - fingerAt < 1600 || top < 0) wake();
   }
   function wake() { if (!raf) raf = requestAnimationFrame(loop); }
   function refresh() { dirty = true; touched = performance.now(); wake(); }
   const release = () => { if (held) { held = 0; wake(); } };
+  let fingerAt = -9e9;
+  for (const ev of ['touchstart', 'touchmove', 'touchend', 'touchcancel']) addEventListener(ev, () => { fingerAt = performance.now(); wake(); }, { passive: true, capture: true });
   addEventListener('pointerup', release, true);
   addEventListener('pointercancel', release, true);
   addEventListener('scroll', e => { if (e.target === document) wake(); else refresh(); }, { passive: true, capture: true });
