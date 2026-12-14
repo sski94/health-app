@@ -52,14 +52,46 @@
   };
   function bandTouch(e) {
     const t = e.touches && e.touches[0] || e.changedTouches && e.changedTouches[0];
-    if (e.type === 'touchstart') { bounce.pull = bounce.pullEnd = 0; bounce.down = !!t && e.touches.length === 1 && !roomedInside(e.target); bounce.y = t ? t.clientY : 0; return; }
-    if (e.type === 'touchend' || e.type === 'touchcancel') { bounce.down = false; bounce.pull = bounce.pullEnd = 0; return; }
+    if (e.type === 'touchstart') {
+      dbg.ts++; dbg.minY = dbg.minPT = dbg.minDoc = dbg.maxOver = 0;
+      const inner = roomedInside(e.target); dbg.roomed = inner ? 'YES' : 'no';
+      bounce.pull = bounce.pullEnd = 0; bounce.down = !!t && e.touches.length === 1 && !inner; bounce.y = t ? t.clientY : 0; return;
+    }
+    if (e.type === 'touchend' || e.type === 'touchcancel') {
+      dbg.te++; bounce.down = false; bounce.pull = bounce.pullEnd = 0;
+      const now = performance.now(), hit = [...stages].some(st => !st.surface && st.host.contains(e.target));   // six quick taps on the bar
+      if (hit && e.type === 'touchend') { dbg.taps = dbg.taps.filter(x => now - x < 3000); dbg.taps.push(now); if (dbg.taps.length >= 6) { dbg.taps = []; dbg.on = !dbg.on; try { localStorage.setItem('lg-debug', dbg.on ? '1' : '0'); } catch (err) {} dbgShow(); } }
+      return;
+    }
+    dbg.tm++;
     if (!bounce.down || !t) return;
     const dy = t.clientY - bounce.y; bounce.y = t.clientY;
-    const top = scrollY <= 0, room = document.documentElement.scrollHeight - innerHeight, bottom = room > 0 && scrollY >= room - 1;
+    const top = scrollY <= 2, room = document.documentElement.scrollHeight - innerHeight, bottom = room > 0 && scrollY >= room - 1;
     if (bounce.pull > 0 || (top && dy > 0)) bounce.pull = Math.max(0, bounce.pull + dy);
     if (bounce.pullEnd > 0 || (bottom && dy < 0)) bounce.pullEnd = Math.max(0, bounce.pullEnd - dy);
     bounce.over = stretch(bounce.pull) - stretch(bounce.pullEnd); bounce.vel = 0; stAt = -9;
+  }
+
+  // Diagnostics for devices I cannot reach: tap the tab bar six times quickly to show or hide a small read-out.
+  const dbg = { on: false, el: null, taps: [], ts: 0, tm: 0, te: 0, minY: 0, minPT: 0, minDoc: 0, maxOver: 0, roomed: '-', downOk: '-', frames: 0 };
+  try { dbg.on = localStorage.getItem('lg-debug') === '1' || /lgdebug/.test(location.search); } catch (e) {}
+  function dbgShow() {
+    if (!dbg.on) { if (dbg.el) { dbg.el.remove(); dbg.el = null; } return; }
+    if (!dbg.el) {
+      dbg.el = document.createElement('pre');
+      dbg.el.style.cssText = 'position:fixed;left:6px;top:calc(env(safe-area-inset-top,0px) + 4px);z-index:2147483647;margin:0;padding:6px 8px;font:10px/1.35 ui-monospace,monospace;color:#0f0;background:rgba(0,0,0,.78);border-radius:8px;pointer-events:none;white-space:pre';
+      document.documentElement.appendChild(dbg.el);
+    }
+    const v = window.visualViewport;
+    dbg.minY = Math.min(dbg.minY, scrollY); dbg.minPT = Math.min(dbg.minPT, v ? v.pageTop : 0);
+    dbg.minDoc = Math.min(dbg.minDoc, -document.documentElement.getBoundingClientRect().top); dbg.maxOver = Math.max(dbg.maxOver, Math.abs(bounce.over));
+    dbg.el.textContent = 'lg 1.9.1  frames ' + dbg.frames + '\n' +
+      'scrollY ' + scrollY.toFixed(1) + '  min ' + dbg.minY.toFixed(1) + '\n' +
+      'vv.pageTop ' + (v ? v.pageTop.toFixed(1) : 'none') + '  min ' + dbg.minPT.toFixed(1) + '\n' +
+      'doc.top min ' + dbg.minDoc.toFixed(1) + '\n' +
+      'touch s/m/e ' + dbg.ts + '/' + dbg.tm + '/' + dbg.te + '\n' +
+      'inner scroller ' + dbg.roomed + '  down ' + bounce.down + '\n' +
+      'pull ' + bounce.pull.toFixed(0) + '  over ' + bounce.over.toFixed(1) + '  max ' + dbg.maxOver.toFixed(1);
   }
   function bandStep(dt) {                      // after letting go: a critically damped spring back to rest
     if (bounce.down || (!bounce.over && !bounce.vel)) return false;
@@ -505,6 +537,7 @@
       const r = s.host.getBoundingClientRect();
       if (r.bottom > -60 && r.top < innerHeight + 60) moving = s.render() || moving;
     }
+    dbg.frames++; dbgShow();
     const springing = bandStep(dt), top = scrollTopNow();
     if (top !== lastTop) { lastTop = top; scrolledAt = now; }
     if (moving || following || flying || now - touched < 600 || now - scrolledAt < 250 || now - fingerAt < 1600 || springing || bounce.over || top < 0) wake();
