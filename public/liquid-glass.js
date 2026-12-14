@@ -85,13 +85,13 @@
     const v = window.visualViewport;
     dbg.minY = Math.min(dbg.minY, scrollY); dbg.minPT = Math.min(dbg.minPT, v ? v.pageTop : 0);
     dbg.minDoc = Math.min(dbg.minDoc, -document.documentElement.getBoundingClientRect().top); dbg.maxOver = Math.max(dbg.maxOver, Math.abs(bounce.over));
-    dbg.el.textContent = 'lg 1.9.1  frames ' + dbg.frames + '\n' +
+    dbg.el.textContent = 'lg 1.9.2  frames ' + dbg.frames + '\n' +
       'scrollY ' + scrollY.toFixed(1) + '  min ' + dbg.minY.toFixed(1) + '\n' +
       'vv.pageTop ' + (v ? v.pageTop.toFixed(1) : 'none') + '  min ' + dbg.minPT.toFixed(1) + '\n' +
       'doc.top min ' + dbg.minDoc.toFixed(1) + '\n' +
       'touch s/m/e ' + dbg.ts + '/' + dbg.tm + '/' + dbg.te + '\n' +
       'inner scroller ' + dbg.roomed + '  down ' + bounce.down + '\n' +
-      'pull ' + bounce.pull.toFixed(0) + '  over ' + bounce.over.toFixed(1) + '  max ' + dbg.maxOver.toFixed(1);
+      'reads ' + (dbg.reads || 0) + '  pull ' + bounce.pull.toFixed(0) + '  over ' + bounce.over.toFixed(1) + '  max ' + dbg.maxOver.toFixed(1);
   }
   function bandStep(dt) {                      // after letting go: a critically damped spring back to rest
     if (bounce.down || (!bounce.over && !bounce.vel)) return false;
@@ -521,11 +521,14 @@
     const hit = held || flying || now < quietUntil ? null : stirring(), live = !!hit;
     // every frame while something behind is moving (every other one if reading is slow), and once more when it stops
     const keepUp = live ? readCost < 7 || (beat ^= 1) : following && !held;
-    if (!held && !flying && (keepUp || outside || (dirty && (now - touched > 120 || now - readAt > 600)))) {
+    // while the page is pulled past its end, the strip simply slides over what was already read: reading again then would
+    // bake the pull into the recorded positions and cancel the slide
+    const rt = scrollTopReal(), stretched = rt < -.5 || bounce.over !== 0 || rt > document.documentElement.scrollHeight - innerHeight + .5;
+    if (!held && !flying && !stretched && (keepUp || outside || (dirty && (now - touched > 120 || now - readAt > 600)))) {
       const t0 = performance.now();
       const only = live && !outside && !dirty;
       if (!only) colours.clear();
-      record(); readAt = now;
+      record(); readAt = now; dbg.reads = (dbg.reads || 0) + 1;
       for (const s of stages) { if (!only) s.stale = true; else if (hit.has(s)) s.moved = true; }
       readCost = performance.now() - t0;
     } else if (dirty && !held && !later) later = setTimeout(() => { later = 0; wake(); }, 140);
