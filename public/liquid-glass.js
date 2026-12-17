@@ -89,7 +89,7 @@
     const v = window.visualViewport;
     dbg.minY = Math.min(dbg.minY, scrollY); dbg.minPT = Math.min(dbg.minPT, v ? v.pageTop : 0);
     dbg.minDoc = Math.min(dbg.minDoc, -document.documentElement.getBoundingClientRect().top); dbg.maxOver = Math.max(dbg.maxOver, Math.abs(bounce.over));
-    dbg.el.textContent = 'lg 1.9.6  frames ' + dbg.frames + '\n' +
+    dbg.el.textContent = 'lg 1.9.7  frames ' + dbg.frames + '\n' +
       'scrollY ' + scrollY.toFixed(1) + '  min ' + dbg.minY.toFixed(1) + '\n' +
       'vv.pageTop ' + (v ? v.pageTop.toFixed(1) : 'none') + '  min ' + dbg.minPT.toFixed(1) + '\n' +
       'doc.top min ' + dbg.minDoc.toFixed(1) + '\n' +
@@ -137,10 +137,11 @@
   // The screen is moved by the compositor a little ahead of what the page can read, so a control that stays put on screen
   // while the page scrolls behind it would show the page slightly behind. Cover that by reading the scroll speed and
   // looking a few milliseconds ahead. Only pinned controls: anything inside the page moves with it and needs no lead.
-  let lead = 12;
+  let lead = 0;                 // tried on a phone: any look-ahead jitters, so it stays off unless set by hand
   try { const v = localStorage.getItem('lg-lead'); if (v !== null && v !== '') lead = Math.max(0, +v || 0); } catch (e) {}
   let pv = 0, pVal = NaN, pT = 0, ldAt = -9, ldVal = 0, paintLead = 0;
   function leadNow() {
+    if (!lead) return 0;
     const n = performance.now();
     if (n - ldAt < 2) return ldVal;
     ldAt = n;
@@ -450,10 +451,13 @@
     init();
     if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) { stage.ok = false; host.classList.add('lg-fallback'); canvas.remove(); return stage; }
     stage.off = opts.off;
+    const dims = [];
     const upload = (i, c) => {
       gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, tex[i]);
       gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, c);
+      const dim = c.width + 'x' + c.height;
+      if (dims[i] === dim) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, c);
+      else { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, c); dims[i] = dim; }
       if (i === 0) {
         const mips = opts.frost * DPR * .5 > 1;        // a sharp bar only ever reads the base level
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, mips ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR);
@@ -476,10 +480,15 @@
       dbg.barTop = r.top;
       const left = r.left + r.width / 2 - hw / 2 + scrollX - P, ps = pinShift(host), ld = fixedLead(host), top = r.top - ps + r.height / 2 - hh / 2 + scrollTopNow() + ld - P;
       dbg.useTop = top; dbg.ld = ld;
-      const backKey = left.toFixed(1) + ',' + top.toFixed(1);
+      // While the page is moving the strip behind the bar is read at a lower resolution (a third of the pixels to copy
+      // and draw); it sharpens again the moment the page rests.
+      const k = performance.now() - scrolledAt < 140 ? .6 : 1;
+      const backKey = left.toFixed(1) + ',' + top.toFixed(1) + ',' + k;
       if (stage.stale || stage.moved || backKey !== lastBack) {
         baked = '';
-        bctx.setTransform(DPR, 0, 0, DPR, 0, 0); paintLead = ld; paint(bctx, left, top, W, H); paintLead = 0; upload(0, back);
+        const bw = Math.round(canvas.width * k), bh = Math.round(canvas.height * k);
+        if (back.width !== bw || back.height !== bh) { back.width = bw; back.height = bh; }
+        bctx.setTransform(DPR * k, 0, 0, DPR * k, 0, 0); paintLead = ld; paint(bctx, left, top, W, H); paintLead = 0; upload(0, back);
         lastBack = backKey;
       }
       if (stage.stale || f.frontKey !== lastFront) {
