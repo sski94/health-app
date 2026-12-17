@@ -89,7 +89,7 @@
     const v = window.visualViewport;
     dbg.minY = Math.min(dbg.minY, scrollY); dbg.minPT = Math.min(dbg.minPT, v ? v.pageTop : 0);
     dbg.minDoc = Math.min(dbg.minDoc, -document.documentElement.getBoundingClientRect().top); dbg.maxOver = Math.max(dbg.maxOver, Math.abs(bounce.over));
-    dbg.el.textContent = 'lg 1.9.7  frames ' + dbg.frames + '\n' +
+    dbg.el.textContent = 'lg 1.9.8  frames ' + dbg.frames + '\n' +
       'scrollY ' + scrollY.toFixed(1) + '  min ' + dbg.minY.toFixed(1) + '\n' +
       'vv.pageTop ' + (v ? v.pageTop.toFixed(1) : 'none') + '  min ' + dbg.minPT.toFixed(1) + '\n' +
       'doc.top min ' + dbg.minDoc.toFixed(1) + '\n' +
@@ -482,7 +482,7 @@
       dbg.useTop = top; dbg.ld = ld;
       // While the page is moving the strip behind the bar is read at a lower resolution (a third of the pixels to copy
       // and draw); it sharpens again the moment the page rests.
-      const k = performance.now() - scrolledAt < 140 ? .6 : 1;
+      const k = performance.now() - scrolledAt < 320 ? .75 : 1;
       const backKey = left.toFixed(1) + ',' + top.toFixed(1) + ',' + k;
       if (stage.stale || stage.moved || backKey !== lastBack) {
         baked = '';
@@ -611,7 +611,7 @@
     dbg.frames++; dbg.ft = dbg.ft * .9 + dt * 100; dbg.wk = dbg.wk * .9 + (performance.now() - w0) * .1; dbgShow();
     const springing = bandStep(dt), top = scrollTopNow();
     if (top !== lastTop) { lastTop = top; scrolledAt = now; }
-    if (moving || following || flying || now - touched < 600 || now - scrolledAt < 250 || now - fingerAt < 1600 || springing || bounce.over || top < 0) wake();
+    if (moving || following || flying || now - touched < 600 || now - scrolledAt < 360 || now - fingerAt < 1600 || springing || bounce.over || top < 0) wake();
   }
   function wake() { if (!raf) raf = requestAnimationFrame(loop); }
   function refresh() { dirty = true; touched = performance.now(); wake(); }
