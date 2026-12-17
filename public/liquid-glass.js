@@ -75,7 +75,7 @@
   }
 
   // Diagnostics for devices I cannot reach: tap the tab bar six times quickly to show or hide a small read-out.
-  const dbg = { on: false, el: null, taps: [], ts: 0, tm: 0, te: 0, minY: 0, minPT: 0, minDoc: 0, maxOver: 0, roomed: '-', downOk: '-', frames: 0 };
+  const dbg = { ft: 16, wk: 0, on: false, el: null, taps: [], ts: 0, tm: 0, te: 0, minY: 0, minPT: 0, minDoc: 0, maxOver: 0, roomed: '-', downOk: '-', frames: 0 };
   try { dbg.on = localStorage.getItem('lg-debug') === '1' || /lgdebug/.test(location.search); } catch (e) {}
   function dbgShow() {
     if (!dbg.on) { if (dbg.el) { dbg.el.remove(); dbg.el = null; } return; }
@@ -83,16 +83,19 @@
       dbg.el = document.createElement('pre');
       dbg.el.style.cssText = 'position:fixed;left:6px;top:calc(env(safe-area-inset-top,0px) + 4px);z-index:2147483647;margin:0;padding:6px 8px;font:10px/1.35 ui-monospace,monospace;color:#0f0;background:rgba(0,0,0,.78);border-radius:8px;pointer-events:none;white-space:pre';
       document.documentElement.appendChild(dbg.el);
+      dbg.el.style.pointerEvents = 'auto';          // tap the read-out to step the look-ahead
+      dbg.el.addEventListener('click', () => { const l = [0, 8, 16, 24, 32, 48]; lead = l[(l.indexOf(lead) + 1) % l.length]; try { localStorage.setItem('lg-lead', String(lead)); } catch (e) {} });
     }
     const v = window.visualViewport;
     dbg.minY = Math.min(dbg.minY, scrollY); dbg.minPT = Math.min(dbg.minPT, v ? v.pageTop : 0);
     dbg.minDoc = Math.min(dbg.minDoc, -document.documentElement.getBoundingClientRect().top); dbg.maxOver = Math.max(dbg.maxOver, Math.abs(bounce.over));
-    dbg.el.textContent = 'lg 1.9.5  frames ' + dbg.frames + '\n' +
+    dbg.el.textContent = 'lg 1.9.6  frames ' + dbg.frames + '\n' +
       'scrollY ' + scrollY.toFixed(1) + '  min ' + dbg.minY.toFixed(1) + '\n' +
       'vv.pageTop ' + (v ? v.pageTop.toFixed(1) : 'none') + '  min ' + dbg.minPT.toFixed(1) + '\n' +
       'doc.top min ' + dbg.minDoc.toFixed(1) + '\n' +
       'touch s/m/e ' + dbg.ts + '/' + dbg.tm + '/' + dbg.te + '\n' +
       'inner scroller ' + dbg.roomed + '  down ' + bounce.down + '\n' +
+      'frame ' + dbg.ft.toFixed(1) + 'ms  work ' + dbg.wk.toFixed(1) + 'ms  lead ' + lead + 'ms (' + (dbg.ld || 0).toFixed(1) + 'px v' + (dbg.pv || 0).toFixed(2) + ', tap)\n' +
       'pin ' + (dbg.pin || 0).toFixed(1) + '  bar.top ' + (dbg.barTop || 0).toFixed(1) + '  use ' + (dbg.useTop || 0).toFixed(1) + '\n' +
       'reads ' + (dbg.reads || 0) + '  pull ' + bounce.pull.toFixed(0) + '  over ' + bounce.over.toFixed(1) + '  max ' + dbg.maxOver.toFixed(1);
   }
@@ -131,6 +134,29 @@
     const p = pinned.get(a);
     return dbg.pin = p === undefined ? 0 : top - p;
   }
+  // The screen is moved by the compositor a little ahead of what the page can read, so a control that stays put on screen
+  // while the page scrolls behind it would show the page slightly behind. Cover that by reading the scroll speed and
+  // looking a few milliseconds ahead. Only pinned controls: anything inside the page moves with it and needs no lead.
+  let lead = 12;
+  try { const v = localStorage.getItem('lg-lead'); if (v !== null && v !== '') lead = Math.max(0, +v || 0); } catch (e) {}
+  let pv = 0, pVal = NaN, pT = 0, ldAt = -9, ldVal = 0, paintLead = 0;
+  function leadNow() {
+    const n = performance.now();
+    if (n - ldAt < 2) return ldVal;
+    ldAt = n;
+    const t = scrollTopReal();
+    if (!lead || realOut(t) || bounce.over) { pVal = NaN; pv = 0; return ldVal = 0; }
+    if (t !== pVal) {
+      if (pVal === pVal && n - pT > .5 && n - pT < 120) pv = pv * .4 + (t - pVal) / (n - pT) * .6; else pv = 0;
+      pVal = t; pT = n;
+    } else if (n - pT > 140) pv = 0;
+    dbg.pv = pv;
+    if (Math.abs(pv) < .03) return ldVal = 0;
+    const room = document.documentElement.scrollHeight - innerHeight;
+    const want = Math.max(-60, Math.min(60, pv * Math.min(n - pT + lead, 50)));
+    return ldVal = Math.max(-t, Math.min(room - t, want));
+  }
+  const fixedLead = el => { const c = fixedOf.get(el); return c && c.a ? leadNow() : 0; };
   const MARGIN = 500;                      // how far beyond the glass is recorded, so scrolling needs no re-read
   let ignore = '[data-lg-ignore]', band = null;
   const svgCache = new WeakMap();
@@ -223,7 +249,7 @@
     ctx.fillRect(0, 0, w, h);
     ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
     for (const o of ops) {
-      const x = o.x - (o.fixed ? left - scrollX : left), y = o.y - (o.fixed ? top - scrollTopNow() : top);
+      const x = o.x - (o.fixed ? left - scrollX : left), y = o.y - (o.fixed ? top - scrollTopNow() - paintLead : top);
       if (x > w || y > h || x + o.w < 0 || y + o.h < 0) continue;
       ctx.globalAlpha = o.a;
       if (o.t === 'rect') { ctx.fillStyle = o.c; roundRect(ctx, x, y, o.w, o.h, o.r); ctx.fill(); }
@@ -428,7 +454,11 @@
       gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, tex[i]);
       gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, c);
-      if (i === 0) gl.generateMipmap(gl.TEXTURE_2D);
+      if (i === 0) {
+        const mips = opts.frost * DPR * .5 > 1;        // a sharp bar only ever reads the base level
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, mips ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR);
+        if (mips) gl.generateMipmap(gl.TEXTURE_2D);
+      }
     };
     let lastBack = '', lastFront = '';
     stage.render = () => {
@@ -444,12 +474,12 @@
       const f = draw.frame(hw, hh);          // shapes in host coordinates
       const r = host.getBoundingClientRect();
       dbg.barTop = r.top;
-      const left = r.left + r.width / 2 - hw / 2 + scrollX - P, top = r.top - pinShift(host) + r.height / 2 - hh / 2 + scrollTopNow() - P;
-      dbg.useTop = top;
+      const left = r.left + r.width / 2 - hw / 2 + scrollX - P, ps = pinShift(host), ld = fixedLead(host), top = r.top - ps + r.height / 2 - hh / 2 + scrollTopNow() + ld - P;
+      dbg.useTop = top; dbg.ld = ld;
       const backKey = left.toFixed(1) + ',' + top.toFixed(1);
       if (stage.stale || stage.moved || backKey !== lastBack) {
         baked = '';
-        bctx.setTransform(DPR, 0, 0, DPR, 0, 0); paint(bctx, left, top, W, H); upload(0, back);
+        bctx.setTransform(DPR, 0, 0, DPR, 0, 0); paintLead = ld; paint(bctx, left, top, W, H); paintLead = 0; upload(0, back);
         lastBack = backKey;
       }
       if (stage.stale || f.frontKey !== lastFront) {
@@ -539,7 +569,7 @@
   let last = 0, following = false, readCost = 0, beat = 0, lastTop = 0, scrolledAt = 0;
   function loop(now) {
     raf = 0;
-    const dt = Math.min((now - last) / 1000 || .016, .032); last = now;
+    const w0 = performance.now(), dt = Math.min((now - last) / 1000 || .016, .032); last = now;
     const need = wanted();
     const outside = need && (!band || need.top + scrollTopNow() < band.top || need.bottom + scrollTopNow() > band.bottom);
     let flying = false;                      // reading the page costs frames, which a moving lens cannot spare
@@ -569,7 +599,7 @@
       const ps = pinShift(s.host);
       if (r.bottom - ps > -60 && r.top - ps < innerHeight + 60) moving = s.render() || moving;
     }
-    dbg.frames++; dbgShow();
+    dbg.frames++; dbg.ft = dbg.ft * .9 + dt * 100; dbg.wk = dbg.wk * .9 + (performance.now() - w0) * .1; dbgShow();
     const springing = bandStep(dt), top = scrollTopNow();
     if (top !== lastTop) { lastTop = top; scrolledAt = now; }
     if (moving || following || flying || now - touched < 600 || now - scrolledAt < 250 || now - fingerAt < 1600 || springing || bounce.over || top < 0) wake();
@@ -968,7 +998,7 @@
           if (!lit(st) || !el.offsetWidth || !st.when()) return false;
           const hw = el.offsetWidth, hh = el.offsetHeight, W = hw + PAD * 2, H = hh + PAD * 2;
           const r = el.getBoundingClientRect();                       // centred, so a pressed (scaled) button lines up
-          const left = r.left + r.width / 2 - hw / 2 + scrollX - PAD, top = r.top - pinShift(el) + r.height / 2 - hh / 2 + scrollTopNow() - PAD;
+          const left = r.left + r.width / 2 - hw / 2 + scrollX - PAD, ps = pinShift(el), ld = fixedLead(el), top = r.top - ps + r.height / 2 - hh / 2 + scrollTopNow() + ld - PAD;
           const key = [left.toFixed(1), top.toFixed(1), hw, hh, dark.matches].join();
           const moved = key !== last;
           if (!moved && !st.stale) return false;
@@ -978,7 +1008,7 @@
             Object.assign(canvas.style, { left: -PAD + 'px', top: -PAD + 'px', width: w / DPR + 'px', height: h / DPR + 'px' });
           }
           if (back.width !== w || back.height !== h) { back.width = w; back.height = h; }
-          bctx.setTransform(DPR, 0, 0, DPR, 0, 0); paint(bctx, left, top, W, H);
+          bctx.setTransform(DPR, 0, 0, DPR, 0, 0); paintLead = ld; paint(bctx, left, top, W, H); paintLead = 0;
           if (glc.width < w || glc.height < h) { glc.width = Math.max(glc.width, w); glc.height = Math.max(glc.height, h); }
           gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, tex[0]);
           gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
